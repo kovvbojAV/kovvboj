@@ -1234,6 +1234,29 @@ impl KovvbojShell {
                             }
                         }
 
+                        // Only while a laser could fire, and in every mode: a
+                        // kill switch should not depend on where you are. See
+                        // `LaserTab::blackout` for why it is more than disarm.
+                        #[cfg(feature = "laser")]
+                        if let Some(s) = app_state.downcast_mut::<crate::KovvbojAppState>()
+                            && s.laser.any_armed()
+                            && ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new("BLACKOUT")
+                                            .monospace()
+                                            .size(11.0)
+                                            .strong()
+                                            .color(egui::Color32::WHITE),
+                                    )
+                                    .fill(alert()),
+                                )
+                                .on_hover_text("Laser: disarm every deck and blank the DAC")
+                                .clicked()
+                        {
+                            s.laser.blackout();
+                        }
+
                         let rec = ui
                             .selectable_label(
                                 recording,

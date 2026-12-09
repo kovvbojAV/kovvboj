@@ -350,7 +350,9 @@ mod egui_impl {
     use rustjay_engine::prelude::*;
     use rustjay_mixer::BlendMode;
     #[cfg(any(feature = "projection", feature = "laser"))]
-    use rustjay_gui::egui_widgets::{PillState, hud_frame, hud_section_header, status_pill};
+    use rustjay_gui::egui_widgets::{hud_frame, hud_section_header, status_pill};
+    #[cfg(feature = "projection")]
+    use rustjay_gui::egui_widgets::PillState;
 
     /// The `v4l2loopback` nodes we can write into, rescanned at most every two
     /// seconds.
@@ -7398,6 +7400,8 @@ mod egui_impl {
                 video_section(ui, state);
                 lighting_section(ui, state);
             }
+            #[cfg(feature = "laser")]
+            laser_section(ui, state);
 
             #[cfg(not(feature = "projection"))]
             {
@@ -7422,7 +7426,7 @@ mod egui_impl {
     /// Only what the app itself knows — ticked, running (its window, headless
     /// sink or sender exists), recording. LIVE means the output exists, not
     /// that anybody is receiving it: NDI and Syphon report no such thing.
-    #[cfg(any(feature = "projection", feature = "laser"))]
+    #[cfg(feature = "projection")]
     pub(crate) fn output_status(
         enabled: bool,
         running: bool,
@@ -7456,7 +7460,7 @@ mod egui_impl {
     /// The name field has a fixed width: in a wrapping layout
     /// `available_width` is the whole column's, and an unbounded field made
     /// every row as wide as the screen.
-    #[cfg(any(feature = "projection", feature = "laser"))]
+    #[cfg(feature = "projection")]
     fn card_header(
         ui: &mut egui::Ui,
         enabled: &mut bool,
@@ -7730,6 +7734,27 @@ mod egui_impl {
                 .push(crate::stage::LightingOutput::default());
             state.save_workspace();
         }
+    }
+
+    /// LASER: one card — which deck goes out, ARM, the scanner, the DAC.
+    /// The material, its preview and the scan region stay in STAGE → Lasers.
+    #[cfg(feature = "laser")]
+    fn laser_section(ui: &mut egui::Ui, state: &mut KovvbojAppState) {
+        hud_section_header(ui, "Laser", None);
+        let (label, pill) = state.laser.status();
+        let mut flow = CardFlow::new(ui);
+        flow.item(ui, CARD_OUTER, |ui| {
+            output_card(ui, "LASER", |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Laser output").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        status_pill(ui, label, pill);
+                    });
+                });
+                state.laser.output_ui(ui);
+            });
+        });
+        flow.finish(ui);
     }
 
     /// The output types a video output can be on this platform.
@@ -8164,7 +8189,7 @@ mod egui_impl {
         }
     }
 
-    #[cfg(all(test, any(feature = "projection", feature = "laser")))]
+    #[cfg(all(test, feature = "projection"))]
     mod output_status_tests {
         use super::*;
 
