@@ -355,6 +355,8 @@ mod egui_impl {
     use rustjay_core::EngineState;
     use rustjay_engine::prelude::*;
     use rustjay_mixer::BlendMode;
+    #[cfg(any(feature = "projection", feature = "laser"))]
+    use rustjay_gui::egui_widgets::{PillState, hud_frame, hud_section_header, status_pill};
 
     /// The `v4l2loopback` nodes we can write into, rescanned at most every two
     /// seconds.
@@ -7451,541 +7453,9 @@ mod egui_impl {
                 .downcast_mut::<KovvbojAppState>()
                 .expect("OutputsTab expects KovvbojAppState");
 
-            ui.heading("Outputs");
-            ui.separator();
-
             #[cfg(feature = "projection")]
             {
-                // ── Projectors ──────────────────────────────────────────────
-                ui.label(egui::RichText::new("Projectors").strong());
-                let mut remove_proj: Option<usize> = None;
-                let mut proj_dirty = false;
-                let mut live_projector_idx = 0;
-                for (i, proj) in state.stage.projectors.iter_mut().enumerate() {
-                    let runtime_idx = proj.enabled.then(|| {
-                        let idx = live_projector_idx;
-                        live_projector_idx += 1;
-                        idx
-                    });
-                    // Two lines, and a name field of fixed width: inside an
-                    // auto-sizing window `available_width` is the screen's, so
-                    // an unbounded text field made every row wider than any
-                    // window, and Fullscreen and 🗑 were clipped even at 1200pt.
-                    ui.push_id(i, |ui| {
-                        ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.checkbox(&mut proj.enabled, "").on_hover_text("Projector on");
-                            ui.add(egui::TextEdit::singleline(&mut proj.name).desired_width(140.0))
-                                .on_hover_text("Projector name");
-                            ui.label("size:");
-                            ui.add(
-                                egui::DragValue::new(&mut proj.width)
-                                    .speed(10)
-                                    .range(1..=8192),
-                            )
-                            .on_hover_text("Width (px)");
-                            ui.label("×");
-                            ui.add(
-                                egui::DragValue::new(&mut proj.height)
-                                    .speed(10)
-                                    .range(1..=8192),
-                            )
-                            .on_hover_text("Height (px)");
-                            let monitor_label = ui.label("monitor:");
-                            let mut monitor =
-                                proj.fullscreen_monitor.map(|m| m as i32).unwrap_or(-1);
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut monitor)
-                                        .speed(1)
-                                        .range(-1..=16)
-                                        .custom_formatter(|value, _| {
-                                            if value < 0.0 {
-                                                "None".to_owned()
-                                            } else {
-                                                (value as i32).to_string()
-                                            }
-                                        }),
-                                )
-                                .labelled_by(monitor_label.id)
-                                .changed()
-                            {
-                                proj.fullscreen_monitor = if monitor < 0 {
-                                    None
-                                } else {
-                                    Some(monitor as usize)
-                                };
-                                proj_dirty = true;
-                            }
-                            // By name, not by index: surfaces are *named*
-                            // 1-based but stored 0-based, so a raw index picker
-                            // put "Surface 1" at 0 and read as an off-by-one.
-                            ui.label("surfaces:");
-                            let names: Vec<&str> = proj
-                                .surfaces
-                                .iter()
-                                .filter_map(|&s| state.stage.surfaces.get(s))
-                                .map(|s| s.name.as_str())
-                                .collect();
-                            let summary = match names.as_slice() {
-                                [] => "— first —".to_string(),
-                                [one] => one.to_string(),
-                                many => format!("{} surfaces", many.len()),
-                            };
-                            // A checklist, not a picker: a projector draws every
-                            // ticked surface, in list order, later ones on top.
-                            egui::ComboBox::from_id_salt(format!("proj_surf_{}", i))
-                                .selected_text(summary)
-                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                                .show_ui(ui, |ui| {
-                                    for (si, surf) in state.stage.surfaces.iter().enumerate() {
-                                        let mut on = proj.surfaces.contains(&si);
-                                        if ui.checkbox(&mut on, &surf.name).changed() {
-                                            if on {
-                                                proj.surfaces.push(si);
-                                                proj.surfaces.sort_unstable();
-                                            } else {
-                                                proj.surfaces.retain(|&s| s != si);
-                                            }
-                                            proj_dirty = true;
-                                        }
-                                    }
-                                })
-                                .response
-                                .on_hover_text(names.join(" + "));
-                        });
-                        ui.horizontal(|ui| {
-                            let combo_label = ui.label("type:");
-                            let prev_type = proj.output_type.clone();
-                            egui::ComboBox::from_id_salt(format!("proj_type_{}", i))
-                                .selected_text(proj.output_type.label())
-                                .show_ui(ui, |ui| {
-                                    use crate::stage::OutputType;
-                                    ui.selectable_value(
-                                        &mut proj.output_type,
-                                        OutputType::Display,
-                                        "Display",
-                                    );
-                                    ui.selectable_value(
-                                        &mut proj.output_type,
-                                        OutputType::Ndi,
-                                        "NDI",
-                                    );
-                                    ui.selectable_value(
-                                        &mut proj.output_type,
-                                        OutputType::Recording,
-                                        "Recording",
-                                    );
-                                    #[cfg(target_os = "macos")]
-                                    ui.selectable_value(
-                                        &mut proj.output_type,
-                                        OutputType::Syphon,
-                                        "Syphon",
-                                    );
-                                    #[cfg(target_os = "windows")]
-                                    ui.selectable_value(
-                                        &mut proj.output_type,
-                                        OutputType::Spout,
-                                        "Spout",
-                                    );
-                                    #[cfg(target_os = "linux")]
-                                    ui.selectable_value(
-                                        &mut proj.output_type,
-                                        OutputType::V4l2,
-                                        "V4L2",
-                                    );
-                                })
-                            .response
-                            .labelled_by(combo_label.id);
-                            #[cfg(target_os = "linux")]
-                            if proj.output_type == crate::stage::OutputType::V4l2 {
-                                v4l2_device_picker(
-                                    ui,
-                                    ("proj_v4l2", i),
-                                    &mut proj.v4l2_device,
-                                    10 + i,
-                                );
-                            }
-                            if proj.output_type == crate::stage::OutputType::Recording {
-                                let label = if proj.recording {
-                                    "⏹ STOP"
-                                } else {
-                                    "⏺ REC"
-                                };
-                                if ui
-                                    .button(egui::RichText::new(label).monospace())
-                                    .on_hover_text(if proj.recording {
-                                        "Stop recording"
-                                    } else {
-                                        "Start recording to recordings/"
-                                    })
-                                    .clicked()
-                                {
-                                    proj.recording = !proj.recording;
-                                }
-                            }
-                            if proj.output_type != prev_type {
-                                proj.recording = false;
-                                proj_dirty = true;
-                            }
-                            let combo_label = ui.label("rotate:");
-                            let prev_rot = proj.rotation;
-                            egui::ComboBox::from_id_salt(format!("proj_rot_{}", i))
-                                .selected_text(proj.rotation.label())
-                                .show_ui(ui, |ui| {
-                                    use crate::stage::OutputRotation;
-                                    ui.selectable_value(
-                                        &mut proj.rotation,
-                                        OutputRotation::Deg0,
-                                        OutputRotation::Deg0.label(),
-                                    );
-                                    ui.selectable_value(
-                                        &mut proj.rotation,
-                                        OutputRotation::Deg90,
-                                        OutputRotation::Deg90.label(),
-                                    );
-                                    ui.selectable_value(
-                                        &mut proj.rotation,
-                                        OutputRotation::Deg180,
-                                        OutputRotation::Deg180.label(),
-                                    );
-                                    ui.selectable_value(
-                                        &mut proj.rotation,
-                                        OutputRotation::Deg270,
-                                        OutputRotation::Deg270.label(),
-                                    );
-                                })
-                            .response
-                            .labelled_by(combo_label.id);
-                            if proj.rotation != prev_rot {
-                                proj_dirty = true;
-                            }
-                            let is_fullscreen = runtime_idx.and_then(|idx| {
-                                let handle = state.projection_handle.as_ref()?;
-                                let any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
-                                let sub = any_guard
-                                    .downcast_ref::<rustjay_engine::ProjectionSubsystem>()?;
-                                sub.is_projector_fullscreen(idx)
-                            });
-                            if ui
-                                .add_enabled(
-                                    is_fullscreen.is_some(),
-                                    egui::Button::new("Fullscreen")
-                                        .selected(is_fullscreen.unwrap_or(false)),
-                                )
-                                .on_disabled_hover_text("Projector window is not running")
-                                .clicked()
-                                && let (Some(idx), Some(handle)) =
-                                    (runtime_idx, state.projection_handle.as_ref())
-                            {
-                                let mut any_guard =
-                                    handle.lock().unwrap_or_else(|e| e.into_inner());
-                                if let Some(sub) =
-                                    any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>()
-                                {
-                                    sub.toggle_projector_fullscreen(idx);
-                                }
-                            }
-                            if ui.button("🗑").clicked() {
-                                remove_proj = Some(i);
-                            }
-                        });
-                        });
-                    });
-                }
-                if proj_dirty {
-                    state.save_workspace();
-                }
-                if let Some(i) = remove_proj {
-                    // Close the projector window if it exists.
-                    #[cfg(feature = "projection")]
-                    if let Some(handle) = state.projection_handle.as_ref() {
-                        let mut any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(sub) =
-                            any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>()
-                        {
-                            if let Some(window_id) =
-                                state.stage.projectors.get(i).and_then(|p| p.window_id)
-                            {
-                                sub.remove_output(window_id);
-                            } else {
-                                // Window hasn't been created yet — clear pending queue.
-                                sub.clear_pending();
-                            }
-                        }
-                    }
-                    state.stage.projectors.remove(i);
-                    state.save_workspace();
-                }
-                // Sync runtime window IDs from the projection subsystem.
-                #[cfg(feature = "projection")]
-                if let Some(handle) = state.projection_handle.as_ref() {
-                    let mut any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(sub) =
-                        any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>()
-                    {
-                        let mut enabled_idx = 0;
-                        for proj in state.stage.projectors.iter_mut() {
-                            if proj.enabled {
-                                if let Some(output) = sub.projectors.get(enabled_idx) {
-                                    proj.window_id = Some(output.window_id);
-                                }
-                                enabled_idx += 1;
-                            } else {
-                                proj.window_id = None;
-                            }
-                        }
-                    }
-                }
-
-                if ui.button("+ Add projector").clicked() {
-                    let new_idx = state.stage.projectors.len();
-                    state
-                        .stage
-                        .projectors
-                        .push(crate::stage::KovvbojProjector::default());
-                    // Ensure source_syncs and rotation_syncs exist for the new projector.
-                    while state.stage.source_syncs.len() <= new_idx {
-                        state
-                            .stage
-                            .source_syncs
-                            .push(std::sync::Arc::new(std::sync::Mutex::new(
-                                crate::stage::SourceSync::default(),
-                            )));
-                    }
-                    while state.stage.rotation_syncs.len() <= new_idx {
-                        state.stage.rotation_syncs.push(std::sync::Arc::new(
-                            std::sync::Mutex::new(rustjay_projection::RotationSync::default()),
-                        ));
-                    }
-                    // Queue a window for the new projector.
-                    #[cfg(feature = "projection")]
-                    if let Some(handle) = state.projection_handle.as_ref() {
-                        let mut any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(sub) =
-                            any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>()
-                        {
-                            let proj = &state.stage.projectors[new_idx];
-                            let attrs = rustjay_engine::window_attributes()
-                                .with_title(format!(
-                                    "KOVVBOJ Projector {} - {}",
-                                    new_idx + 1,
-                                    proj.name
-                                ))
-                                .with_inner_size(winit::dpi::LogicalSize::new(
-                                    proj.width,
-                                    proj.height,
-                                ));
-                            let d = state.stage.dome_sync.clone().unwrap();
-                            let e = state.stage.edge_blend_sync.clone().unwrap();
-                            let s = state
-                                .stage
-                                .source_syncs
-                                .get(new_idx)
-                                .cloned()
-                                .unwrap_or_else(|| {
-                                    std::sync::Arc::new(std::sync::Mutex::new(
-                                        crate::stage::SourceSync::default(),
-                                    ))
-                                });
-                            let r = state
-                                .stage
-                                .rotation_syncs
-                                .get(new_idx)
-                                .cloned()
-                                .unwrap_or_else(|| {
-                                    std::sync::Arc::new(std::sync::Mutex::new(
-                                        rustjay_projection::RotationSync::default(),
-                                    ))
-                                });
-                            sub.add_projector(
-                                attrs,
-                                proj.fullscreen_monitor,
-                                move |device, format| {
-                                    crate::stage::projector_stages(device, format, &s, &d, &e, &r)
-                                },
-                            );
-                            log::info!(
-                                "[Outputs] Queued projector {} window creation",
-                                new_idx + 1
-                            );
-                        }
-                    }
-                    state.save_workspace();
-                }
-                ui.separator();
-
-                // ── Headless outputs ────────────────────────────────────────
-                ui.label(egui::RichText::new("Headless Outputs").strong());
-                let mut remove_hl: Option<usize> = None;
-                let mut hl_dirty = false;
-                for (i, hl) in state.stage.headless_outputs.iter_mut().enumerate() {
-                    ui.push_id(format!("hl_{}", i), |ui| {
-                        ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.checkbox(&mut hl.enabled, "").on_hover_text("Headless output on");
-                            ui.add(egui::TextEdit::singleline(&mut hl.name).desired_width(140.0))
-                                .on_hover_text("Headless output name");
-                            ui.label("size:");
-                            ui.add(
-                                egui::DragValue::new(&mut hl.width)
-                                    .speed(10)
-                                    .range(1..=8192),
-                            )
-                            .on_hover_text("Width (px)");
-                            ui.label("×");
-                            ui.add(
-                                egui::DragValue::new(&mut hl.height)
-                                    .speed(10)
-                                    .range(1..=8192),
-                            )
-                            .on_hover_text("Height (px)");
-                            let combo_label = ui.label("surface:");
-                            egui::ComboBox::from_id_salt(format!("hl_surf_{}", i))
-                                .selected_text(
-                                    hl.surface_index
-                                        .and_then(|s| state.stage.surfaces.get(s))
-                                        .map(|s| s.name.as_str())
-                                        .unwrap_or("— none —"),
-                                )
-                                .show_ui(ui, |ui| {
-                                    if ui
-                                        .selectable_label(hl.surface_index.is_none(), "— none —")
-                                        .clicked()
-                                    {
-                                        hl.surface_index = None;
-                                        hl_dirty = true;
-                                    }
-                                    for (si, surf) in state.stage.surfaces.iter().enumerate() {
-                                        if ui
-                                            .selectable_label(
-                                                hl.surface_index == Some(si),
-                                                &surf.name,
-                                            )
-                                            .clicked()
-                                        {
-                                            hl.surface_index = Some(si);
-                                            hl_dirty = true;
-                                        }
-                                    }
-                                })
-                            .response
-                            .labelled_by(combo_label.id);
-                        });
-                        ui.horizontal(|ui| {
-                            let combo_label = ui.label("type:");
-                            let prev_type = hl.output_type.clone();
-                            egui::ComboBox::from_id_salt(format!("hl_type_{}", i))
-                                .selected_text(hl.output_type.label())
-                                .show_ui(ui, |ui| {
-                                    use crate::stage::OutputType;
-                                    ui.selectable_value(
-                                        &mut hl.output_type,
-                                        OutputType::Display,
-                                        "Display",
-                                    );
-                                    ui.selectable_value(
-                                        &mut hl.output_type,
-                                        OutputType::Ndi,
-                                        "NDI",
-                                    );
-                                    ui.selectable_value(
-                                        &mut hl.output_type,
-                                        OutputType::Recording,
-                                        "Recording",
-                                    );
-                                    #[cfg(target_os = "macos")]
-                                    ui.selectable_value(
-                                        &mut hl.output_type,
-                                        OutputType::Syphon,
-                                        "Syphon",
-                                    );
-                                    #[cfg(target_os = "windows")]
-                                    ui.selectable_value(
-                                        &mut hl.output_type,
-                                        OutputType::Spout,
-                                        "Spout",
-                                    );
-                                    #[cfg(target_os = "linux")]
-                                    ui.selectable_value(
-                                        &mut hl.output_type,
-                                        OutputType::V4l2,
-                                        "V4L2",
-                                    );
-                                })
-                            .response
-                            .labelled_by(combo_label.id);
-                            #[cfg(target_os = "linux")]
-                            if hl.output_type == crate::stage::OutputType::V4l2 {
-                                v4l2_device_picker(ui, ("hl_v4l2", i), &mut hl.v4l2_device, 20 + i);
-                            }
-                            // Recording is armed here and nowhere else — a
-                            // set that reloads does not start rolling.
-                            if hl.output_type == crate::stage::OutputType::Recording {
-                                let label = if hl.recording { "⏹ STOP" } else { "⏺ REC" };
-                                if ui
-                                    .button(egui::RichText::new(label).monospace())
-                                    .on_hover_text(if hl.recording {
-                                        "Stop recording"
-                                    } else {
-                                        "Start recording to recordings/"
-                                    })
-                                    .clicked()
-                                {
-                                    hl.recording = !hl.recording;
-                                }
-                            }
-                            if hl.output_type != prev_type {
-                                // Changing where an output goes disarms it, so
-                                // switching back to Recording cannot silently
-                                // resume.
-                                hl.recording = false;
-                                hl_dirty = true;
-                            }
-                            if ui.button("🗑").clicked() {
-                                remove_hl = Some(i);
-                            }
-                        });
-                        });
-                    });
-                }
-                if hl_dirty {
-                    state.save_workspace();
-                }
-                if let Some(i) = remove_hl {
-                    #[cfg(feature = "projection")]
-                    if let Some(handle) = state.projection_handle.as_ref() {
-                        let mut any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(sub) =
-                            any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>()
-                        {
-                            let mut enabled_idx = 0;
-                            let mut found = false;
-                            for (j, hl) in state.stage.headless_outputs.iter().enumerate() {
-                                if j == i {
-                                    found = true;
-                                    break;
-                                }
-                                if hl.enabled && hl.pushed {
-                                    enabled_idx += 1;
-                                }
-                            }
-                            if found {
-                                sub.remove_headless_output(enabled_idx);
-                            }
-                        }
-                    }
-                    state.stage.headless_outputs.remove(i);
-                    state.save_workspace();
-                }
-                if ui.button("+ Add headless").clicked() {
-                    state
-                        .stage
-                        .headless_outputs
-                        .push(crate::stage::KovvbojHeadlessConfig::default());
-                    state.save_workspace();
-                }
-                ui.separator();
+                video_section(ui, state);
 
                 // Edge-blend controls
                 ui.label(egui::RichText::new("Edge Blend").strong());
@@ -8043,6 +7513,586 @@ mod egui_impl {
                 ui.label("Projection feature not enabled.");
                 ui.label("Enable the 'projection' feature for multi-output support.");
             }
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // OUTPUT page: cards
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Card width on the OUTPUT page: room for the widest control row (the
+    /// v4l2 picker on Linux) beside its label, and two cards abreast on a
+    /// laptop screen.
+    #[cfg(any(feature = "projection", feature = "laser"))]
+    const CARD_W: f32 = 300.0;
+
+    /// What an output card's pill says.
+    ///
+    /// Only what the app itself knows — ticked, running (its window, headless
+    /// sink or sender exists), recording. LIVE means the output exists, not
+    /// that anybody is receiving it: NDI and Syphon report no such thing.
+    #[cfg(any(feature = "projection", feature = "laser"))]
+    pub(crate) fn output_status(
+        enabled: bool,
+        running: bool,
+        recording: bool,
+    ) -> (&'static str, PillState) {
+        match (enabled, running, recording) {
+            (false, _, _) => ("OFF", PillState::Neutral),
+            (true, false, _) => ("STARTING", PillState::Warn),
+            // `Offline` is the red pill, which is the colour of a tally light.
+            (true, true, true) => ("REC", PillState::Offline),
+            (true, true, false) => ("LIVE", PillState::Online),
+        }
+    }
+
+    /// One output's card: a kind tag over whatever the caller draws.
+    #[cfg(any(feature = "projection", feature = "laser"))]
+    fn output_card<R>(ui: &mut egui::Ui, kind: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        hud_frame(ui, false, 8.0, |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(CARD_W);
+                ui.label(egui::RichText::new(kind).monospace().size(10.0).weak());
+                body(ui)
+            })
+            .inner
+        })
+    }
+
+    /// The row every output card opens with: on/off, name, pill and, when
+    /// `deletable`, 🗑. Returns `(changed, delete)`.
+    ///
+    /// The name field has a fixed width: in a wrapping layout
+    /// `available_width` is the whole column's, and an unbounded field made
+    /// every row as wide as the screen.
+    #[cfg(any(feature = "projection", feature = "laser"))]
+    fn card_header(
+        ui: &mut egui::Ui,
+        enabled: &mut bool,
+        name: &mut String,
+        (label, pill): (&str, PillState),
+        deletable: bool,
+    ) -> (bool, bool) {
+        let mut changed = false;
+        let mut delete = false;
+        ui.horizontal(|ui| {
+            changed |= ui.checkbox(enabled, "").on_hover_text("Output on").changed();
+            changed |= ui
+                .add(egui::TextEdit::singleline(name).desired_width(130.0))
+                .on_hover_text("Name")
+                .changed();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if deletable {
+                    delete = ui.button("🗑").on_hover_text("Delete this output").clicked();
+                }
+                status_pill(ui, label, pill).on_hover_text(match label {
+                    "OFF" => "Turned off",
+                    "STARTING" => "On, but not running yet — or it failed to start; see the log",
+                    "REC" => "Running and recording",
+                    _ => "Running. This does not mean anyone is receiving it.",
+                });
+            });
+        });
+        (changed, delete)
+    }
+
+    /// A card's footprint: content, inner margin and stroke.
+    #[cfg(any(feature = "projection", feature = "laser"))]
+    const CARD_OUTER: f32 = CARD_W + 2.0 * 8.0 + 2.0;
+
+    /// Cards left to right, wrapping, tops aligned.
+    ///
+    /// Placed by hand: egui's wrapping layouts only wrap a widget whose size
+    /// is known before it is drawn, and a card is a nested Ui, so a second card
+    /// ran straight off the column's edge. The shell's central area does the
+    /// same with explicit `max_rect`s.
+    #[cfg(any(feature = "projection", feature = "laser"))]
+    struct CardFlow {
+        left: f32,
+        right: f32,
+        top: f32,
+        cursor: egui::Pos2,
+        bottom: f32,
+    }
+
+    #[cfg(any(feature = "projection", feature = "laser"))]
+    impl CardFlow {
+        const GAP: f32 = 8.0;
+
+        fn new(ui: &egui::Ui) -> Self {
+            let r = ui.available_rect_before_wrap();
+            Self {
+                left: r.left(),
+                right: r.right(),
+                top: r.top(),
+                cursor: r.left_top(),
+                bottom: r.top(),
+            }
+        }
+
+        /// Draw one item `width` wide at the next free spot.
+        fn item<R>(&mut self, ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+            if self.cursor.x > self.left && self.cursor.x + width > self.right {
+                self.cursor = egui::pos2(self.left, self.bottom + Self::GAP);
+            }
+            let max = egui::Rect::from_min_size(self.cursor, egui::vec2(width, f32::INFINITY));
+            let resp = ui.scope_builder(egui::UiBuilder::new().max_rect(max), add);
+            self.cursor.x = resp.response.rect.right() + Self::GAP;
+            self.bottom = self.bottom.max(resp.response.rect.bottom());
+            resp.inner
+        }
+
+        /// Claim the space the cards took, so whatever follows goes below.
+        fn finish(self, ui: &mut egui::Ui) {
+            ui.advance_cursor_after_rect(egui::Rect::from_min_max(
+                egui::pos2(self.left, self.top),
+                egui::pos2(self.right.max(self.left), self.bottom),
+            ));
+        }
+    }
+
+    /// The output types a video output can be on this platform.
+    #[cfg(feature = "projection")]
+    fn video_type_combo(
+        ui: &mut egui::Ui,
+        id: &str,
+        ty: &mut crate::stage::OutputType,
+        label: egui::Id,
+    ) {
+        use crate::stage::OutputType;
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(ty.label())
+            .show_ui(ui, |ui| {
+                ui.selectable_value(ty, OutputType::Display, "Display");
+                ui.selectable_value(ty, OutputType::Ndi, "NDI");
+                ui.selectable_value(ty, OutputType::Recording, "Recording");
+                #[cfg(target_os = "macos")]
+                ui.selectable_value(ty, OutputType::Syphon, "Syphon");
+                #[cfg(target_os = "windows")]
+                ui.selectable_value(ty, OutputType::Spout, "Spout");
+                #[cfg(target_os = "linux")]
+                ui.selectable_value(ty, OutputType::V4l2, "V4L2");
+            })
+            .response
+            .labelled_by(label);
+    }
+
+    /// ⏺ REC / ⏹ STOP for an output whose type is Recording. Recording is
+    /// armed here and nowhere else — a set that reloads does not start rolling.
+    #[cfg(feature = "projection")]
+    fn rec_button(ui: &mut egui::Ui, recording: &mut bool) {
+        let label = if *recording { "⏹ STOP" } else { "⏺ REC" };
+        if ui
+            .button(egui::RichText::new(label).monospace())
+            .on_hover_text(if *recording {
+                "Stop recording"
+            } else {
+                "Start recording to recordings/"
+            })
+            .clicked()
+        {
+            *recording = !*recording;
+        }
+    }
+
+    /// Width × height, in pixels.
+    #[cfg(feature = "projection")]
+    fn size_row(ui: &mut egui::Ui, width: &mut u32, height: &mut u32) {
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(width).speed(10).range(1..=8192))
+                .on_hover_text("Width (px)");
+            ui.label("×");
+            ui.add(egui::DragValue::new(height).speed(10).range(1..=8192))
+                .on_hover_text("Height (px)");
+        });
+    }
+
+    /// VIDEO: a card per projector and per headless output.
+    #[cfg(feature = "projection")]
+    fn video_section(ui: &mut egui::Ui, state: &mut KovvbojAppState) {
+        let counter = format!(
+            "{} PROJ · {} HEADLESS",
+            state.stage.projectors.len(),
+            state.stage.headless_outputs.len()
+        );
+        hud_section_header(ui, "Video", Some(&counter));
+
+        let mut remove_proj: Option<usize> = None;
+        let mut remove_hl: Option<usize> = None;
+        let mut add_proj = false;
+        let mut add_hl = false;
+        let mut dirty = false;
+
+        let mut flow = CardFlow::new(ui);
+        {
+            let mut live_projector_idx = 0;
+            for (i, proj) in state.stage.projectors.iter_mut().enumerate() {
+                let runtime_idx = proj.enabled.then(|| {
+                    let idx = live_projector_idx;
+                    live_projector_idx += 1;
+                    idx
+                });
+                flow.item(ui, CARD_OUTER, |ui| ui.push_id(i, |ui| {
+                    output_card(ui, "PROJECTOR", |ui| {
+                        let status =
+                            output_status(proj.enabled, proj.window_id.is_some(), proj.recording);
+                        if card_header(ui, &mut proj.enabled, &mut proj.name, status, true).1 {
+                            remove_proj = Some(i);
+                        }
+                        egui::Grid::new("grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                            let label = ui.label("type");
+                            ui.horizontal(|ui| {
+                                let prev = proj.output_type.clone();
+                                video_type_combo(ui, "type", &mut proj.output_type, label.id);
+                                if proj.output_type == crate::stage::OutputType::Recording {
+                                    rec_button(ui, &mut proj.recording);
+                                }
+                                // Changing where an output goes disarms it, so
+                                // switching back to Recording cannot silently
+                                // resume.
+                                if proj.output_type != prev {
+                                    proj.recording = false;
+                                    dirty = true;
+                                }
+                            });
+                            ui.end_row();
+
+                            #[cfg(target_os = "linux")]
+                            if proj.output_type == crate::stage::OutputType::V4l2 {
+                                ui.label("device");
+                                v4l2_device_picker(ui, ("proj_v4l2", i), &mut proj.v4l2_device, 10 + i);
+                                ui.end_row();
+                            }
+
+                            ui.label("size");
+                            size_row(ui, &mut proj.width, &mut proj.height);
+                            ui.end_row();
+
+                            let label = ui.label("monitor");
+                            let mut monitor =
+                                proj.fullscreen_monitor.map(|m| m as i32).unwrap_or(-1);
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut monitor)
+                                        .speed(1)
+                                        .range(-1..=16)
+                                        .custom_formatter(|value, _| {
+                                            if value < 0.0 {
+                                                "None".to_owned()
+                                            } else {
+                                                (value as i32).to_string()
+                                            }
+                                        }),
+                                )
+                                .labelled_by(label.id)
+                                .changed()
+                            {
+                                proj.fullscreen_monitor = (monitor >= 0).then_some(monitor as usize);
+                                dirty = true;
+                            }
+                            ui.end_row();
+
+                            // By name, not by index: surfaces are *named*
+                            // 1-based but stored 0-based, so a raw index picker
+                            // put "Surface 1" at 0 and read as an off-by-one.
+                            ui.label("surfaces");
+                            let names: Vec<&str> = proj
+                                .surfaces
+                                .iter()
+                                .filter_map(|&s| state.stage.surfaces.get(s))
+                                .map(|s| s.name.as_str())
+                                .collect();
+                            let summary = match names.as_slice() {
+                                [] => "— first —".to_string(),
+                                [one] => one.to_string(),
+                                many => format!("{} surfaces", many.len()),
+                            };
+                            // A checklist, not a picker: a projector draws every
+                            // ticked surface, in list order, later ones on top.
+                            egui::ComboBox::from_id_salt("surfaces")
+                                .selected_text(summary)
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                .show_ui(ui, |ui| {
+                                    for (si, surf) in state.stage.surfaces.iter().enumerate() {
+                                        let mut on = proj.surfaces.contains(&si);
+                                        if ui.checkbox(&mut on, &surf.name).changed() {
+                                            if on {
+                                                proj.surfaces.push(si);
+                                                proj.surfaces.sort_unstable();
+                                            } else {
+                                                proj.surfaces.retain(|&s| s != si);
+                                            }
+                                            dirty = true;
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text(names.join(" + "));
+                            ui.end_row();
+
+                            let label = ui.label("rotate");
+                            let prev_rot = proj.rotation;
+                            egui::ComboBox::from_id_salt("rotate")
+                                .selected_text(proj.rotation.label())
+                                .show_ui(ui, |ui| {
+                                    use crate::stage::OutputRotation;
+                                    for r in [
+                                        OutputRotation::Deg0,
+                                        OutputRotation::Deg90,
+                                        OutputRotation::Deg180,
+                                        OutputRotation::Deg270,
+                                    ] {
+                                        ui.selectable_value(&mut proj.rotation, r, r.label());
+                                    }
+                                })
+                                .response
+                                .labelled_by(label.id);
+                            if proj.rotation != prev_rot {
+                                dirty = true;
+                            }
+                            ui.end_row();
+                        });
+
+                        let is_fullscreen = runtime_idx.and_then(|idx| {
+                            let handle = state.projection_handle.as_ref()?;
+                            let any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
+                            let sub = any_guard
+                                .downcast_ref::<rustjay_engine::ProjectionSubsystem>()?;
+                            sub.is_projector_fullscreen(idx)
+                        });
+                        if ui
+                            .add_enabled(
+                                is_fullscreen.is_some(),
+                                egui::Button::new("Fullscreen")
+                                    .selected(is_fullscreen.unwrap_or(false)),
+                            )
+                            .on_disabled_hover_text("Projector window is not running")
+                            .clicked()
+                            && let (Some(idx), Some(handle)) =
+                                (runtime_idx, state.projection_handle.as_ref())
+                        {
+                            let mut any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(sub) =
+                                any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>()
+                            {
+                                sub.toggle_projector_fullscreen(idx);
+                            }
+                        }
+                    });
+                }));
+            }
+
+            // A headless output renders one surface with no window, to send or
+            // record it without using a screen.
+            for (i, hl) in state.stage.headless_outputs.iter_mut().enumerate() {
+                flow.item(ui, CARD_OUTER, |ui| ui.push_id(("hl", i), |ui| {
+                    output_card(ui, "HEADLESS", |ui| {
+                        let status = output_status(hl.enabled, hl.pushed, hl.recording);
+                        if card_header(ui, &mut hl.enabled, &mut hl.name, status, true).1 {
+                            remove_hl = Some(i);
+                        }
+                        egui::Grid::new("grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                            let label = ui.label("type");
+                            ui.horizontal(|ui| {
+                                let prev = hl.output_type.clone();
+                                video_type_combo(ui, "type", &mut hl.output_type, label.id);
+                                if hl.output_type == crate::stage::OutputType::Recording {
+                                    rec_button(ui, &mut hl.recording);
+                                }
+                                if hl.output_type != prev {
+                                    hl.recording = false;
+                                    dirty = true;
+                                }
+                            });
+                            ui.end_row();
+
+                            #[cfg(target_os = "linux")]
+                            if hl.output_type == crate::stage::OutputType::V4l2 {
+                                ui.label("device");
+                                v4l2_device_picker(ui, ("hl_v4l2", i), &mut hl.v4l2_device, 20 + i);
+                                ui.end_row();
+                            }
+
+                            ui.label("size");
+                            size_row(ui, &mut hl.width, &mut hl.height);
+                            ui.end_row();
+
+                            let label = ui.label("surface");
+                            egui::ComboBox::from_id_salt("surface")
+                                .selected_text(
+                                    hl.surface_index
+                                        .and_then(|s| state.stage.surfaces.get(s))
+                                        .map(|s| s.name.as_str())
+                                        .unwrap_or("— none —"),
+                                )
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(hl.surface_index.is_none(), "— none —")
+                                        .clicked()
+                                    {
+                                        hl.surface_index = None;
+                                        dirty = true;
+                                    }
+                                    for (si, surf) in state.stage.surfaces.iter().enumerate() {
+                                        if ui
+                                            .selectable_label(hl.surface_index == Some(si), &surf.name)
+                                            .clicked()
+                                        {
+                                            hl.surface_index = Some(si);
+                                            dirty = true;
+                                        }
+                                    }
+                                })
+                                .response
+                                .labelled_by(label.id);
+                            ui.end_row();
+                        });
+                    });
+                }));
+            }
+
+            // Where the next card would go.
+            flow.item(ui, 120.0, |ui| {
+                add_proj = ui.button("+ Projector").clicked();
+                add_hl = ui.button("+ Headless").clicked();
+            });
+        }
+        flow.finish(ui);
+
+        if dirty {
+            state.save_workspace();
+        }
+
+        if let Some(i) = remove_proj {
+            // Close the projector window if it exists.
+            if let Some(handle) = state.projection_handle.as_ref() {
+                let mut any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(sub) = any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>() {
+                    if let Some(window_id) = state.stage.projectors.get(i).and_then(|p| p.window_id) {
+                        sub.remove_output(window_id);
+                    } else {
+                        // Window hasn't been created yet — clear pending queue.
+                        sub.clear_pending();
+                    }
+                }
+            }
+            state.stage.projectors.remove(i);
+            state.save_workspace();
+        }
+        // Sync runtime window IDs from the projection subsystem.
+        if let Some(handle) = state.projection_handle.as_ref() {
+            let mut any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(sub) = any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>() {
+                let mut enabled_idx = 0;
+                for proj in state.stage.projectors.iter_mut() {
+                    if proj.enabled {
+                        if let Some(output) = sub.projectors.get(enabled_idx) {
+                            proj.window_id = Some(output.window_id);
+                        }
+                        enabled_idx += 1;
+                    } else {
+                        proj.window_id = None;
+                    }
+                }
+            }
+        }
+
+        if add_proj {
+            let new_idx = state.stage.projectors.len();
+            state
+                .stage
+                .projectors
+                .push(crate::stage::KovvbojProjector::default());
+            // Ensure source_syncs and rotation_syncs exist for the new projector.
+            while state.stage.source_syncs.len() <= new_idx {
+                state
+                    .stage
+                    .source_syncs
+                    .push(std::sync::Arc::new(std::sync::Mutex::new(
+                        crate::stage::SourceSync::default(),
+                    )));
+            }
+            while state.stage.rotation_syncs.len() <= new_idx {
+                state.stage.rotation_syncs.push(std::sync::Arc::new(
+                    std::sync::Mutex::new(rustjay_projection::RotationSync::default()),
+                ));
+            }
+            // Queue a window for the new projector.
+            if let Some(handle) = state.projection_handle.as_ref() {
+                let mut any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(sub) = any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>() {
+                    let proj = &state.stage.projectors[new_idx];
+                    let attrs = rustjay_engine::window_attributes()
+                        .with_title(format!("KOVVBOJ Projector {} - {}", new_idx + 1, proj.name))
+                        .with_inner_size(winit::dpi::LogicalSize::new(proj.width, proj.height));
+                    let d = state.stage.dome_sync.clone().unwrap();
+                    let e = state.stage.edge_blend_sync.clone().unwrap();
+                    let s = state
+                        .stage
+                        .source_syncs
+                        .get(new_idx)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            std::sync::Arc::new(std::sync::Mutex::new(
+                                crate::stage::SourceSync::default(),
+                            ))
+                        });
+                    let r = state
+                        .stage
+                        .rotation_syncs
+                        .get(new_idx)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            std::sync::Arc::new(std::sync::Mutex::new(
+                                rustjay_projection::RotationSync::default(),
+                            ))
+                        });
+                    sub.add_projector(attrs, proj.fullscreen_monitor, move |device, format| {
+                        crate::stage::projector_stages(device, format, &s, &d, &e, &r)
+                    });
+                    log::info!("[Outputs] Queued projector {} window creation", new_idx + 1);
+                }
+            }
+            state.save_workspace();
+        }
+
+        if let Some(i) = remove_hl {
+            // Only an output the subsystem was handed has a slot there; removing
+            // slot N for one it never saw took down a different, live output.
+            let live = state.stage.headless_outputs[i].enabled && state.stage.headless_outputs[i].pushed;
+            if live && let Some(handle) = state.projection_handle.as_ref() {
+                let mut any_guard = handle.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(sub) = any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>() {
+                    // The subsystem indexes only the outputs it was handed.
+                    let enabled_idx = state.stage.headless_outputs[..i]
+                        .iter()
+                        .filter(|hl| hl.enabled && hl.pushed)
+                        .count();
+                    sub.remove_headless_output(enabled_idx);
+                }
+            }
+            state.stage.headless_outputs.remove(i);
+            state.save_workspace();
+        }
+        if add_hl {
+            state
+                .stage
+                .headless_outputs
+                .push(crate::stage::KovvbojHeadlessConfig::default());
+            state.save_workspace();
+        }
+    }
+
+    #[cfg(all(test, any(feature = "projection", feature = "laser")))]
+    mod output_status_tests {
+        use super::*;
+
+        #[test]
+        fn off_beats_starting_beats_rec_beats_live() {
+            assert_eq!(output_status(false, true, true), ("OFF", PillState::Neutral));
+            assert_eq!(output_status(true, false, true), ("STARTING", PillState::Warn));
+            assert_eq!(output_status(true, true, true), ("REC", PillState::Offline));
+            assert_eq!(output_status(true, true, false), ("LIVE", PillState::Online));
         }
     }
 

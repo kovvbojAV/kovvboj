@@ -425,40 +425,46 @@ fn stage_edge_blend_preview_snapshot() {
     harness.snapshot("stage_edge_blend_preview");
 }
 
-/// A projector row must fit a 640pt window with every control reachable.
+/// Output cards wrap inside a narrow column, every control reachable.
 ///
 /// Regression test: the name field had no width of its own, and inside an
-/// auto-sizing window `available_width` is the screen's, so the row grew to
-/// 1200pt and still clipped "Fullscreen" and 🗑 off the right edge.
+/// auto-sizing container `available_width` is the screen's, so the row grew to
+/// 1200pt and clipped "Fullscreen" and 🗑 off the right edge. Cards keep the
+/// fixed-width name, and a column too narrow for two must wrap, not overflow.
 #[cfg(feature = "projection")]
 #[test]
-fn outputs_projector_row_fits_a_640pt_window() {
-    const W: f32 = 640.0;
+fn output_cards_wrap_inside_a_narrow_column() {
+    const W: f32 = 480.0;
     let mut app = KovvbojAppState::default();
     app.stage.headless_outputs.push(kovvboj::stage::KovvbojHeadlessConfig {
         name: "Stream".into(),
         ..Default::default()
     });
-    let harness = tab_harness_with_app(OutputsTab, [W, 700.0], app);
+    let harness = tab_harness_with_app(OutputsTab, [W, 900.0], app);
 
-    harness.get_by_label("Projectors");
+    harness.get_by_label("PROJECTOR");
+    harness.get_by_label("HEADLESS");
     let name = harness.get(By::new().role(Role::TextInput).value("Projector"));
     assert!(
         name.rect().width() <= 160.0,
-        "the name field has a fixed width, not the window's: {:?}",
+        "the name field has a fixed width, not the column's: {:?}",
         name.rect()
     );
     let fullscreen = harness.get_by_label("Fullscreen");
     assert!(
         fullscreen.rect().max.x <= W,
-        "Fullscreen is inside the window: {:?}",
+        "Fullscreen is inside the column: {:?}",
         fullscreen.rect()
     );
     let bins: Vec<egui::Rect> = harness.get_all_by_label("🗑").map(|n| n.rect()).collect();
-    assert_eq!(bins.len(), 2, "one 🗑 per projector and headless row");
-    for r in bins {
-        assert!(r.max.x <= W && r.min.x >= 0.0, "🗑 is inside the window: {r:?}");
+    assert_eq!(bins.len(), 2, "one 🗑 per projector and headless card");
+    for r in &bins {
+        assert!(r.max.x <= W && r.min.x >= 0.0, "🗑 is inside the column: {r:?}");
     }
+    assert!(
+        bins[1].min.y > bins[0].max.y,
+        "the headless card wrapped below the projector card: {bins:?}"
+    );
 }
 
 /// The launch splash and the About box are one drawing shown two ways, so the
