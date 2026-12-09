@@ -402,6 +402,12 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub projection_handle: Option<std::sync::Arc<std::sync::Mutex<dyn std::any::Any + Send>>>,
+    /// Whether the LED strip's StartLed has gone out and no StopLed since.
+    /// Driven by the shell every frame; the engine reports nothing back, so
+    /// this is what OUTPUT's LED pill can honestly say.
+    #[serde(skip)]
+    #[cfg(feature = "projection")]
+    pub led_live: bool,
     /// Active DMX senders keyed by sampler id. Not serialized; (re)built by the
     /// reconcile loop. Using the sampler id as the key keeps the sender attached
     /// to its output even when outputs are reordered or removed.
@@ -1187,6 +1193,8 @@ impl Default for KovvbojAppState {
             keymap: crate::keymap::Keymap::default_bindings(),
             #[cfg(feature = "projection")]
             projection_handle: None,
+            #[cfg(feature = "projection")]
+            led_live: false,
             #[cfg(feature = "projection")]
             lighting_senders: std::collections::HashMap::new(),
             #[cfg(feature = "projection")]

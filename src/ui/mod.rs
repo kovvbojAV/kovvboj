@@ -193,10 +193,6 @@ pub struct StageTab {
     /// `(lighting_output_index, segment_index)`.
     #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
     selected_light_segment: Option<(usize, usize)>,
-    /// Tracks whether the LED surface's sACN output is currently running, so the
-    /// tab issues StartLed/StopLed only on the enable/disable edge.
-    #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
-    led_active: bool,
 }
 
 impl Default for StageTab {
@@ -224,8 +220,6 @@ impl StageTab {
             drag_surface: None,
             #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
             selected_light_segment: None,
-            #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
-            led_active: false,
         }
     }
 }
@@ -4225,7 +4219,7 @@ mod egui_impl {
                         StageLayer::Lighting => {
                             ui.label(egui::RichText::new("Lighting").heading())
                                 .on_hover_text(
-                                    "sACN / Art-Net outputs, segments and fixture profiles",
+                                    "Segments, their patch, and fixture profiles. The outputs themselves are in OUTPUT.",
                                 );
                         }
                         StageLayer::Lasers => {
@@ -4245,7 +4239,7 @@ mod egui_impl {
                         // pane's right edge.
                         .auto_shrink([false, false])
                         .show(ui, |ui| match self.layer {
-                            StageLayer::Lighting => draw_lighting_outputs(ui, state),
+                            StageLayer::Lighting => draw_lighting_segments(ui, state),
                             StageLayer::Lasers => {
                                 #[cfg(feature = "laser")]
                                 {
@@ -4267,29 +4261,6 @@ mod egui_impl {
                             }
                         });
                 });
-
-                // Drive the LED surface through the existing sACN LedOutput
-                // backend: StartLed/StopLed on the enable edge, SetLedPlacement
-                // each frame while live (keeps the strip synced as you drag).
-                let led = state.stage.led_surface.as_ref().filter(|s| s.enabled);
-                match (led, self.led_active) {
-                    (Some(s), false) => {
-                        _engine.output_command = rustjay_core::OutputCommand::StartLed {
-                            path: s.path.clone(),
-                            priority: s.priority,
-                        };
-                        self.led_active = true;
-                    }
-                    (None, true) => {
-                        _engine.output_command = rustjay_core::OutputCommand::StopLed;
-                        self.led_active = false;
-                    }
-                    (Some(s), true) => {
-                        _engine.output_command =
-                            rustjay_core::OutputCommand::SetLedPlacement { quad: Some(s.quad) };
-                    }
-                    (None, false) => {}
-                }
             }
 
             #[cfg(not(feature = "projection"))]
@@ -6108,8 +6079,11 @@ mod egui_impl {
                 }
             }
             ui.label(format!("{} LEDs loaded", led.points.len()));
-            ui.add(egui::Slider::new(&mut led.priority, 0..=200).text("sACN priority"));
-            ui.checkbox(&mut led.enabled, "Drive sACN output");
+            ui.label(
+                egui::RichText::new("Turn the strip on, and set its sACN priority, in OUTPUT.")
+                    .size(11.0)
+                    .weak(),
+            );
             ui.label(
                 egui::RichText::new("Drag the green corner handles on the canvas to place / warp.")
                     .size(11.0)
@@ -6124,16 +6098,21 @@ mod egui_impl {
         }
     }
 
-    /// sACN / Art-Net outputs, their segments, and the fixture profile library.
+    /// Each lighting output's segments, and the fixture profile library.
     ///
-    /// Lived in the Outputs window, which put the patch in one place and the
-    /// regions it patches onto — drawn on the stage canvas — in another. It is
-    /// the same work, so it is now the LIGHTING layer's inspector.
+    /// A segment is a region of the canvas patched onto DMX, and the canvas is
+    /// where you pick it, so segments live here with it. The outputs they hang
+    /// off — protocol, address, rate — are devices, and are in OUTPUT.
     #[cfg(feature = "projection")]
-    fn draw_lighting_outputs(ui: &mut egui::Ui, state: &mut KovvbojAppState) {
-        ui.label(egui::RichText::new("Lighting Outputs").strong());
+    fn draw_lighting_segments(ui: &mut egui::Ui, state: &mut KovvbojAppState) {
+        if state.stage.lighting_outputs.is_empty() {
+            ui.label(
+                egui::RichText::new("No lighting outputs yet — add one in OUTPUT.")
+                    .size(11.0)
+                    .weak(),
+            );
+        }
         state.stage.ensure_builtin_fixture_profiles();
-        let mut remove_light: Option<usize> = None;
         let mut light_dirty = false;
         let profile_names: Vec<(String, String)> = state
             .stage
@@ -6143,84 +6122,17 @@ mod egui_impl {
             .collect();
         for (i, light) in state.stage.lighting_outputs.iter_mut().enumerate() {
             ui.push_id(format!("light_{}", i), |ui| {
-                // Output header
-                ui.horizontal(|ui| {
-                    if ui.checkbox(&mut light.enabled, "").changed() {
-                        light_dirty = true;
-                    }
-                    if ui.text_edit_singleline(&mut light.name).changed() {
-                        light_dirty = true;
-                    }
-                    ui.label("type:");
-                    let prev_type = light.output_type.clone();
-                    egui::ComboBox::from_id_salt(format!("light_type_{}", i))
-                        .selected_text(light.output_type.label())
-                        .show_ui(ui, |ui| {
-                            use crate::stage::OutputType;
-                            ui.selectable_value(&mut light.output_type, OutputType::Sacn, "sACN");
-                            ui.selectable_value(
-                                &mut light.output_type,
-                                OutputType::ArtNet,
-                                "Art-Net",
-                            );
-                        });
-                    if light.output_type != prev_type {
-                        for segment in &mut light.segments {
-                            segment.start_universe = match light.output_type {
-                                crate::stage::OutputType::ArtNet => segment.start_universe.min(32767),
-                                crate::stage::OutputType::Sacn => segment.start_universe.max(1),
-                                _ => segment.start_universe,
-                            };
-                        }
-                        light_dirty = true;
-                    }
-                    if ui.button("🗑").clicked() {
-                        remove_light = Some(i);
-                    }
-                });
-                // Output-level transport
-                ui.horizontal(|ui| {
-                    ui.label("gamma:");
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut light.gamma)
-                                .speed(0.1)
-                                .range(0.5..=4.0),
-                        )
-                        .changed()
-                    {
-                        light_dirty = true;
-                    }
-                    ui.label("priority:");
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut light.transport.priority)
-                                .speed(1)
-                                .range(0..=200),
-                        )
-                        .changed()
-                    {
-                        light_dirty = true;
-                    }
-                    ui.label("fps:");
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut light.transport.fps)
-                                .speed(1)
-                                .range(1.0..=100.0),
-                        )
-                        .changed()
-                    {
-                        light_dirty = true;
-                    }
-                    ui.label("dest IP:");
-                    if ui
-                        .text_edit_singleline(&mut light.transport.dest_ip)
-                        .changed()
-                    {
-                        light_dirty = true;
-                    }
-                });
+                // The output itself is edited in OUTPUT; here it only groups
+                // its segments.
+                let off = if light.enabled { "" } else { " · off" };
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} · {}{off}",
+                        light.name,
+                        light.output_type.label()
+                    ))
+                    .strong(),
+                );
 
                 // Segments list
                 let mut remove_segment: Option<usize> = None;
@@ -6632,48 +6544,9 @@ mod egui_impl {
                     light.segments.remove(si);
                     light_dirty = true;
                 }
-
-                // Activity meters
-                if let Some(sampler_id) = light.sampler_id
-                    && let Some(frame) = state.lighting_last_frames.get(&sampler_id)
-                {
-                    ui.collapsing("Activity", |ui| {
-                        if frame.is_empty() {
-                            ui.label("No activity");
-                        } else {
-                            for (universe, data) in frame.iter() {
-                                let max = data.iter().copied().max().unwrap_or(0) as f32 / 255.0;
-                                ui.horizontal(|ui| {
-                                    ui.label(format!("U{}", universe));
-                                    ui.add(
-                                        egui::ProgressBar::new(max)
-                                            .text(format!("{:.0}", max * 255.0))
-                                            .desired_width(ui.available_width()),
-                                    );
-                                });
-                            }
-                        }
-                    });
-                }
             });
         }
         if light_dirty {
-            state.save_workspace();
-        }
-        if let Some(i) = remove_light {
-            if let Some(id) = state.stage.lighting_outputs[i].sampler_id
-                && let Some(sender) = state.lighting_senders.remove(&id)
-            {
-                sender.shutdown();
-            }
-            state.stage.lighting_outputs.remove(i);
-            state.save_workspace();
-        }
-        if ui.button("+ Add lighting").clicked() {
-            state
-                .stage
-                .lighting_outputs
-                .push(crate::stage::LightingOutput::default());
             state.save_workspace();
         }
 
@@ -7521,7 +7394,10 @@ mod egui_impl {
                 .expect("OutputsTab expects KovvbojAppState");
 
             #[cfg(feature = "projection")]
-            video_section(ui, state);
+            {
+                video_section(ui, state);
+                lighting_section(ui, state);
+            }
 
             #[cfg(not(feature = "projection"))]
             {
@@ -7663,6 +7539,196 @@ mod egui_impl {
                 egui::pos2(self.left, self.top),
                 egui::pos2(self.right.max(self.left), self.bottom),
             ));
+        }
+    }
+
+    /// LIGHTING: a card per sACN / Art-Net output, and the LED strip's drive.
+    ///
+    /// Only the device side — protocol, address, rate, on/off. Segments, their
+    /// patch and the LED map's placement are drawn on the canvas, so they stay
+    /// in STAGE → Lighting.
+    #[cfg(feature = "projection")]
+    fn lighting_section(ui: &mut egui::Ui, state: &mut KovvbojAppState) {
+        use crate::stage::OutputType;
+        let led = if state.stage.led_surface.is_some() { " · LED" } else { "" };
+        let counter = format!("{} OUT{led}", state.stage.lighting_outputs.len());
+        hud_section_header(ui, "Lighting", Some(&counter));
+
+        let mut remove: Option<usize> = None;
+        let mut add = false;
+        let mut dirty = false;
+        let mut flow = CardFlow::new(ui);
+        for (i, light) in state.stage.lighting_outputs.iter_mut().enumerate() {
+            let running = light
+                .sampler_id
+                .is_some_and(|id| state.lighting_senders.contains_key(&id));
+            let kind = if light.output_type == OutputType::ArtNet { "ART-NET" } else { "sACN" };
+            flow.item(ui, CARD_OUTER, |ui| ui.push_id(("light", i), |ui| {
+                output_card(ui, kind, |ui| {
+                    let status = output_status(light.enabled, running, false);
+                    let (changed, delete) =
+                        card_header(ui, &mut light.enabled, &mut light.name, status, true);
+                    dirty |= changed;
+                    if delete {
+                        remove = Some(i);
+                    }
+                    egui::Grid::new("grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        let label = ui.label("protocol");
+                        let prev = light.output_type.clone();
+                        egui::ComboBox::from_id_salt("protocol")
+                            .selected_text(light.output_type.label())
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut light.output_type, OutputType::Sacn, "sACN");
+                                ui.selectable_value(&mut light.output_type, OutputType::ArtNet, "Art-Net");
+                            })
+                            .response
+                            .labelled_by(label.id);
+                        // Art-Net universes start at 0, sACN's at 1: keep every
+                        // segment inside the range of the protocol it is on now.
+                        if light.output_type != prev {
+                            for segment in &mut light.segments {
+                                segment.start_universe = match light.output_type {
+                                    OutputType::ArtNet => segment.start_universe.min(32767),
+                                    OutputType::Sacn => segment.start_universe.max(1),
+                                    _ => segment.start_universe,
+                                };
+                            }
+                            dirty = true;
+                        }
+                        ui.end_row();
+
+                        // Blank sends to the protocol's default, and so does
+                        // anything that is not an address — say which, rather
+                        // than let a typo quietly broadcast.
+                        let fallback =
+                            if light.output_type == OutputType::ArtNet { "broadcast" } else { "multicast" };
+                        let label = ui.label("dest IP");
+                        ui.vertical(|ui| {
+                            dirty |= ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut light.transport.dest_ip)
+                                        .desired_width(150.0)
+                                        .hint_text(fallback),
+                                )
+                                .labelled_by(label.id)
+                                .changed();
+                            let ip = light.transport.dest_ip.trim();
+                            if !ip.is_empty() && ip.parse::<std::net::Ipv4Addr>().is_err() {
+                                ui.colored_label(
+                                    ui.visuals().warn_fg_color,
+                                    format!("Not an IPv4 address — sending {fallback}"),
+                                );
+                            }
+                        });
+                        ui.end_row();
+
+                        let label = ui.label("priority");
+                        dirty |= ui
+                            .add(egui::DragValue::new(&mut light.transport.priority).speed(1).range(0..=200))
+                            .labelled_by(label.id)
+                            .changed();
+                        ui.end_row();
+
+                        let label = ui.label("fps");
+                        dirty |= ui
+                            .add(egui::DragValue::new(&mut light.transport.fps).speed(1).range(1.0..=100.0))
+                            .labelled_by(label.id)
+                            .changed();
+                        ui.end_row();
+
+                        let label = ui.label("gamma");
+                        dirty |= ui
+                            .add(egui::DragValue::new(&mut light.gamma).speed(0.1).range(0.5..=4.0))
+                            .labelled_by(label.id)
+                            .changed();
+                        ui.end_row();
+                    });
+                    let n = light.segments.len();
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{n} segment{} · patch them in STAGE → Lighting",
+                            if n == 1 { "" } else { "s" }
+                        ))
+                        .size(11.0)
+                        .weak(),
+                    );
+                    // Activity meters
+                    if let Some(sampler_id) = light.sampler_id
+                        && let Some(frame) = state.lighting_last_frames.get(&sampler_id)
+                    {
+                        ui.collapsing("Activity", |ui| {
+                            if frame.is_empty() {
+                                ui.label("No activity");
+                            } else {
+                                for (universe, data) in frame.iter() {
+                                    let max = data.iter().copied().max().unwrap_or(0) as f32 / 255.0;
+                                    ui.horizontal(|ui| {
+                                        ui.label(format!("U{}", universe));
+                                        ui.add(
+                                            egui::ProgressBar::new(max)
+                                                .text(format!("{:.0}", max * 255.0))
+                                                .desired_width(ui.available_width()),
+                                        );
+                                    });
+                                }
+                            }
+                        });
+                    }
+                });
+            }));
+        }
+
+        // The LED strip exists once it has a map, which is loaded and placed
+        // in STAGE; here it is only switched on.
+        if let Some(led) = state.stage.led_surface.as_mut() {
+            flow.item(ui, CARD_OUTER, |ui| {
+                output_card(ui, "LED", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut led.enabled, "Drive sACN output");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (label, pill) = output_status(led.enabled, state.led_live, false);
+                            status_pill(ui, label, pill);
+                        });
+                    });
+                    egui::Grid::new("led_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        let label = ui.label("priority");
+                        ui.add(egui::Slider::new(&mut led.priority, 0..=200))
+                            .labelled_by(label.id);
+                        ui.end_row();
+                    });
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} LEDs · map and placement in STAGE → Lighting",
+                            led.points.len()
+                        ))
+                        .size(11.0)
+                        .weak(),
+                    );
+                });
+            });
+        }
+
+        flow.item(ui, 120.0, |ui| add = ui.button("+ Lighting").clicked());
+        flow.finish(ui);
+
+        if dirty {
+            state.save_workspace();
+        }
+        if let Some(i) = remove {
+            if let Some(id) = state.stage.lighting_outputs[i].sampler_id
+                && let Some(sender) = state.lighting_senders.remove(&id)
+            {
+                sender.shutdown();
+            }
+            state.stage.lighting_outputs.remove(i);
+            state.save_workspace();
+        }
+        if add {
+            state
+                .stage
+                .lighting_outputs
+                .push(crate::stage::LightingOutput::default());
+            state.save_workspace();
         }
     }
 
