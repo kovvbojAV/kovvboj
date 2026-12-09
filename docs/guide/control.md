@@ -74,6 +74,43 @@ See the engine guide's
 [External control](https://bluejaylouche.github.io/rustjay-engine/external-control.html)
 chapter for the full protocol.
 
+## MCP show setup
+
+The optional `kovvboj-mcp` companion lets an MCP-capable AI assistant inspect
+and build the live show. It can list library sources and parameters, add or
+remove layers, add effects, set parameter values, configure a single-segment
+Art-Net output (including universe 0), and save the workspace.
+
+Build the app with its API and lighting support, and build the companion:
+
+```sh
+cargo build --release --features api,projection --bin kovvboj
+cargo build --release --features mcp --bin kovvboj-mcp
+```
+
+Start KOVVBOJ and enable **View → Web**. Copy the current access token from the
+Web window or startup log, then register the companion with your MCP client:
+
+```json
+{
+  "mcpServers": {
+    "kovvboj": {
+      "command": "/absolute/path/to/kovvboj-mcp",
+      "env": {
+        "KOVVBOJ_URL": "http://127.0.0.1:8081",
+        "KOVVBOJ_TOKEN": "paste-the-current-token"
+      }
+    }
+  }
+}
+```
+
+The token changes on every launch unless you configure a fixed one. Structural
+edits land on the next render frame and join the same undo history as UI edits.
+Use `get_show` to check the result and `save_show` to write the scene and stage.
+The companion only connects to the URL you give it; KOVVBOJ's normal web API
+authentication still applies.
+
 ## Sequencer
 
 **View → Sequencer** runs the crossfader automatically, as a list of steps:

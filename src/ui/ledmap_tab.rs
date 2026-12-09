@@ -10,7 +10,6 @@ use std::sync::mpsc::Receiver;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rustjay_core::OutputCommand;
 use rustjay_engine::prelude::*;
 use rustjay_io::{WebcamCapture, WebcamFrame};
 use rustjay_ledmap::{CalibrationSession, SequentialCalibrator};
@@ -40,8 +39,6 @@ pub struct LedMapTab {
 
     status: String,
     saved_path: Option<String>,
-    /// Whether mapped-LED (sACN) playback output has been started.
-    playback_on: bool,
 
     run: Mutex<Option<Run>>,
 }
@@ -61,7 +58,6 @@ impl Default for LedMapTab {
             out_path: "./ledmap.json".into(),
             status: "Idle".into(),
             saved_path: None,
-            playback_on: false,
             run: Mutex::new(None),
         }
     }
@@ -117,12 +113,13 @@ impl LedMapTab {
         self.status = "Calibrating…".into();
     }
 
-    /// Stop and blackout the strip without exporting.
-    fn stop(&mut self) {
+    /// Stop and blackout the strip without exporting. A no-op when idle, so
+    /// closing the window does not overwrite a finished run's status.
+    pub(crate) fn stop(&mut self) {
         if let Some(run) = self.run.lock().unwrap().take() {
             run.dmx.submit(run.session.blackout());
+            self.status = "Stopped".into();
         }
-        self.status = "Stopped".into();
     }
 
     /// One render-frame step: drain to the newest webcam frame, tick the
@@ -176,7 +173,7 @@ impl AnyEguiTab for LedMapTab {
         "LED Map"
     }
 
-    fn draw(&mut self, ui: &mut egui::Ui, _app: &mut dyn std::any::Any, engine: &mut EngineState) {
+    fn draw(&mut self, ui: &mut egui::Ui, _app: &mut dyn std::any::Any, _engine: &mut EngineState) {
         ui.heading("LED Calibration");
         ui.label(
             egui::RichText::new("Flash a strip, capture per-LED positions, export ledmap.json")
@@ -248,31 +245,11 @@ impl AnyEguiTab for LedMapTab {
         ui.label(&self.status);
         if let Some(p) = &self.saved_path {
             ui.label(egui::RichText::new(format!("Saved → {p}")).color(egui::Color32::GREEN));
-        }
-
-        // --- Playback (sACN) -------------------------------------------------
-        ui.add_space(12.0);
-        ui.separator();
-        ui.label(egui::RichText::new("Playback (sACN)").strong());
-        ui.label(
-            egui::RichText::new("Drive the strip from rendered output using the map file above")
-                .size(11.0)
-                .weak(),
-        );
-        if !self.playback_on {
-            if ui.button("▶ Start LED output").clicked() {
-                engine.output_command = OutputCommand::StartLed {
-                    path: self.out_path.clone(),
-                    priority: self.priority,
-                };
-                self.playback_on = true;
-            }
-        } else {
-            if ui.button("⏹ Stop LED output").clicked() {
-                engine.output_command = OutputCommand::StopLed;
-                self.playback_on = false;
-            }
-            ui.label(egui::RichText::new("● sACN LIVE").color(egui::Color32::GREEN).strong());
+            ui.label(
+                egui::RichText::new("Load it under STAGE → Lighting, then turn the strip on in OUTPUT.")
+                    .size(11.0)
+                    .weak(),
+            );
         }
     }
 }

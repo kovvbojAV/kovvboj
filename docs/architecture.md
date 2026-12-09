@@ -26,7 +26,7 @@ You bring `.fs` ISF shaders and video sources; kovvboj handles the routing,
 compositing, modulation, and output. The control window is a three-column egui
 shell: the library on the left, the layer stack in the centre, a live preview
 and the inspector on the right. The centre column switches between MIX, STAGE
-and MAP modes; everything else opens as windows from the View menu.
+and OUTPUT modes; everything else opens as windows from the View menu.
 
 ## Key concepts
 
@@ -98,17 +98,22 @@ and MAP modes; everything else opens as windows from the View menu.
 - **Stage mode** (`--features projection`) — place output surfaces on a canvas,
   with an aspect-correct, zoomable **live preview** of the master output and
   per-surface pixel sizing. Surfaces feed `rustjay-projection`; a projector
-  can draw several, each with its own source, crop and warp, ticked in its
-  Outputs row. Edge blend applies to the projector's composited frame.
-- **LED Map mode** — calibrate addressable LED strips and play them back over
-  sACN. See [Lighting & LED](https://bluejaylouche.github.io/rustjay-engine/lighting.html).
-- **Outputs** — window output plus lifecycle-managed NDI / Syphon senders
-  (broadcast as `kovvboj — <name>`) from the Outputs window. The top bar shows
-  WEB / OSC / sink pills for whatever is live, alongside BPM and FPS readouts.
+  can draw several, each with its own source, crop and warp, ticked on its
+  OUTPUT card. Edge blend is set beside the surfaces and applies to every
+  projector's composited frame.
+- **LED calibration** (View → Calibrate) — find addressable LED positions
+  with a camera. See [Lighting & LED](https://bluejaylouche.github.io/rustjay-engine/lighting.html).
+- **Output mode** — a card per output: projector windows and headless outputs
+  with lifecycle-managed NDI / Syphon senders (broadcast as
+  `kovvboj — <name>`), sACN / Art-Net outputs, the LED strip's drive, and the
+  laser DAC. STAGE keeps where things go; OUTPUT keeps what they go out
+  through. The top bar shows WEB / OSC pills for whatever is live, BPM and FPS
+  readouts, and BLACKOUT while a laser is armed.
 - **External control** — the Web parameter server, OSC, and MIDI all reach
   into any mapped parameter, including the master dimmer. Arm MIDI-learn or
   LFO-assign from the MIDI / Modulation windows, then click a control in the
-  inspector to bind it.
+  inspector to bind it. The optional `kovvboj-mcp` stdio companion uses the
+  authenticated app API for AI-assisted show setup and lighting patches.
 
 ## Where to look
 
@@ -120,7 +125,9 @@ and MAP modes; everything else opens as windows from the View menu.
 | Sources (camera, solid, ffmpeg, HAP, streams) | `src/sources/` |
 | Scene model & save/load | `src/scene/`, `src/persistence/` |
 | Stage / projection surfaces | `src/stage/` |
-| LED calibration + sACN | `src/ui/ledmap_tab.rs` |
+| OUTPUT mode cards | `OutputsTab` in `src/ui/mod.rs` |
+| Laser decks, DAC, BLACKOUT | `src/ui/laser_tab.rs` |
+| LED calibration (View → Calibrate) | `src/ui/ledmap_tab.rs` |
 | Web API snapshot types | `src/api_state.rs` |
 
 kovvboj is the best reference for how the engine's pieces compose into a real

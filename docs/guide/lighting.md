@@ -10,28 +10,33 @@ There are two ways to place lights:
   of pars, a pixel bar, or a grid. You describe where the fixtures sit and how
   they're patched.
 - **LED surfaces** suit addressable strips in an arbitrary shape. You find
-  each LED's position with a camera in **CALIBRATE**, then play the picture
-  back onto them.
+  each LED's position with a camera in **View → Calibrate**, then play the
+  picture back onto them.
 
-Both live in **STAGE → LIGHTING**.
+The outputs themselves, and the switch that turns an LED strip on, are cards
+in **OUTPUT → LIGHTING**. Where the lights sit, and how they're patched, is in
+**STAGE → LIGHTING**, next to the canvas they sample.
 
 ![STAGE → LIGHTING: an LED surface on the left, and below the canvas a lighting output of type sACN with one segment.](img/lighting.png)
 
 ## Lighting outputs and segments
 
-Click **+ Add lighting** under **Lighting Outputs**. An output is one DMX
-stream:
+In **OUTPUT**, click **+ Lighting**. An output is one DMX stream, and its card
+has:
 
 | Field | What it does |
 |---|---|
 | ☑ and name | Turn the output on or off, and name it. |
-| **type** | **sACN** or **Art-Net**. |
-| **gamma** | Output gamma curve (2.2 by default). LEDs look better with gamma applied. |
+| **protocol** | **sACN** or **Art-Net**. |
+| **dest IP** | Leave it empty to send sACN multicast, or Art-Net broadcast. Otherwise, put a node's IP here. Anything that isn't an IPv4 address is flagged, and falls back to multicast or broadcast. |
 | **priority** | sACN priority (100 by default). When several sources send the same universe, the higher priority wins. |
 | **fps** | How often to send (44 by default). |
-| **dest IP** | Leave it empty to send sACN multicast. Otherwise, put a node's IP here. |
+| **gamma** | Output gamma curve (2.2 by default). LEDs look better with gamma applied. |
 
-An output holds **segments**, and each segment is a group of fixtures. Click
+Open **Activity** on the card to see each universe's level as it's sent.
+
+An output holds **segments**, and each segment is a group of fixtures. They're
+in **STAGE → LIGHTING**, grouped under each output's name. Click
 **+ Add segment** and set:
 
 - **source**: where the segment samples from. **Manual region** is a
@@ -47,7 +52,8 @@ An output holds **segments**, and each segment is a group of fixtures. Click
   **RGB**, **GRB**, **BGR** (3 channels), **RGBW**, **RGB + Dimmer**, and
   **Dimmer + RGB** (4 channels). The full list is under **Fixture Profiles**.
 - **start universe** and **start channel**: where the first fixture is
-  patched. The rest follow on, using the profile's channel count.
+  patched. The rest follow on, using the profile's channel count. Art-Net
+  accepts universe **0** through **32767**; sACN starts at universe 1.
 - **colour**: trims applied after gamma. These are brightness, per-channel
   red/green/blue gain, a master dimmer (for fixtures with a dimmer channel),
   the white mode (for RGBW), and optional amber and UV derived from the
@@ -63,10 +69,10 @@ controller have no known position. KOVVBOJ finds each LED with a camera. This
 needs a camera, and a build with the `webcam` feature, which the release
 builds include.
 
-### 1. Calibrate (CALIBRATE mode)
+### 1. Calibrate (View → Calibrate)
 
-Point a camera at the strips, then switch the centre column to
-**CALIBRATE**. Under **LED Calibration**, set:
+Point a camera at the strips, then open **View → Calibrate**. Under
+**LED Calibration**, set:
 
 | Field | What it's for |
 |---|---|
@@ -86,16 +92,16 @@ subtract it, and after that only the flashing LED shows up. Then it lights
 the LEDs one at a time and records where each appears. Keep the camera and
 the strips still until it finishes. It saves the map to the output file.
 
-**▶ Start LED output** plays the master onto the strip straight away, which
-is a good check that the map is right.
+Closing the window stops a calibration that's still running.
 
 ### 2. Play back (LED surface)
 
 In **STAGE → LIGHTING**, click **+ Add LED surface**, type the path of your
 map under **Map file**, and click **Load**. It shows how many LEDs loaded.
 Drag the green corner handles on the canvas to place and warp the map over
-the part of the picture it should show. Tick **Drive sACN output** to send
-it.
+the part of the picture it should show. Then, in **OUTPUT → LIGHTING**, tick
+**Drive sACN output** on the **LED** card to send it, and set its sACN
+priority there.
 
 ## Checking your patch
 
@@ -105,4 +111,5 @@ Two things to check when the colours or positions come out wrong:
   Try GRB for most WS2812 strips.
 - **Nothing lights**: check the universe and channel, and whether your node
   wants multicast (empty dest IP) or unicast (its IP). Then check that
-  another sender isn't winning on priority.
+  another sender isn't winning on priority. The output's **Activity** in
+  OUTPUT shows whether anything is being sent at all.

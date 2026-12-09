@@ -20,6 +20,7 @@ prodj = ["rustjay-engine/prodj"]
 hap = ["dep:hap-wgpu", "rustjay-io/hap-encode"]
 ffmpeg = ["rustjay-io/ffmpeg"]
 sysmon = ["dep:sysinfo"]
+mcp = ["api", "dep:reqwest", "dep:rmcp", "dep:tokio"]
 # Laser decks: MadMapper laser materials rendered to 2D paths. Off by default —
 # `laser` is the pipeline and preview, `laser-dac` adds hardware output, which
 # pulls in libusb and CMake.
@@ -57,6 +58,14 @@ winit          = "0.30"
 # 0.3.2 or later: 0.3.1's read-ahead decoded frames nobody showed (hap-rs#4).
 hap-wgpu       = { version = "0.3.2", optional = true }
 sysinfo        = { version = "0.40", optional = true, default-features = false, features = ["system"] }
+reqwest        = { version = "0.13", optional = true, default-features = false, features = ["json"] }
+rmcp           = { version = "3.12.1", optional = true, default-features = false, features = ["macros", "server", "transport-io"] }
+tokio          = { version = "1", optional = true, features = ["macros", "rt-multi-thread"] }
+
+[[bin]]
+name = "kovvboj-mcp"
+path = "src/bin/kovvboj_mcp.rs"
+required-features = ["mcp"]
 
 [dev-dependencies]
 egui_kittest = { version = "=0.37.0", features = ["snapshot", "wgpu"] }

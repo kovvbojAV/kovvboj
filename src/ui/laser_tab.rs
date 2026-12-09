@@ -271,14 +271,14 @@ impl LaserTab {
     /// than a show is.
     fn calib_start(&mut self, camera_index: usize) -> Result<(), String> {
         if self.dac.output.is_none() {
-            return Err("no DAC connected — calibration needs the beam on a wall".into());
+            return Err("no DAC connected (OUTPUT → Laser) — calibration needs the beam on a wall".into());
         }
         let armed = {
             let decks = self.decks.lock().unwrap_or_else(|e| e.into_inner());
             decks.get(self.selected).is_some_and(|d| d.safety.is_armed())
         };
         if !armed {
-            return Err("arm the output first — calibration will not arm it for you".into());
+            return Err("arm it in OUTPUT first — calibration will not arm it for you".into());
         }
 
         let mut cam = rustjay_io::WebcamCapture::new(camera_index, 1280, 720, 30)
@@ -471,35 +471,6 @@ impl LaserTab {
 
         let deck = &mut decks[self.selected];
 
-        // ── safety ────────────────────────────────────────────────────────
-        ui.horizontal(|ui| {
-            let armed = deck.safety.is_armed();
-            let label = if armed { "DISARM" } else { "ARM" };
-            let colour = if armed {
-                egui::Color32::from_rgb(200, 60, 60)
-            } else {
-                egui::Color32::from_rgb(60, 140, 60)
-            };
-            if ui
-                .add(egui::Button::new(egui::RichText::new(label).strong()).fill(colour))
-                .clicked()
-            {
-                if armed {
-                    deck.safety.disarm();
-                } else {
-                    deck.safety.arm();
-                }
-            }
-            if ui.button("BLACKOUT").clicked() {
-                deck.safety.disarm();
-            }
-            if let Some(blocked) = deck.safety.blocked {
-                ui.label(
-                    egui::RichText::new(blocked.reason())
-                        .color(egui::Color32::from_rgb(220, 160, 60)),
-                );
-            }
-        });
         if let Some(err) = &deck.error {
             ui.colored_label(egui::Color32::from_rgb(220, 90, 90), err);
         }
@@ -522,25 +493,6 @@ impl LaserTab {
             .weak(),
         );
         ui.separator();
-
-        // ── scanner ───────────────────────────────────────────────────────
-        ui.label(egui::RichText::new("Scanner").strong());
-        ui.add(
-            egui::Slider::new(&mut self.pending.points_per_second, 5_000..=60_000)
-                .text("points / second"),
-        );
-        ui.add(egui::Slider::new(&mut self.pending.refresh_hz, 10.0..=60.0).text("refresh (Hz)"));
-        ui.label(
-            egui::RichText::new(format!(
-                "budget: {} points a pass",
-                self.pending.points(None)
-            ))
-            .size(11.0)
-            .weak(),
-        );
-        if self.pending != deck.budget() && ui.button("Retune").clicked() {
-            self.pending_retune = true;
-        }
 
         // ── optimiser ─────────────────────────────────────────────────────
         ui.separator();
@@ -565,6 +517,121 @@ impl LaserTab {
             ui.checkbox(&mut deck.optimiser.skip_black, "Skip dark strokes");
         });
 
+        ui.label(
+            egui::RichText::new("ARM, the scanner rate and the DAC are in OUTPUT.")
+                .size(11.0)
+                .weak(),
+        );
+
+        // The calibration touches `self`, so the decks guard has to go first.
+        drop(decks);
+        #[cfg(all(feature = "laser-dac", feature = "webcam"))]
+        self.calibration_ui(ui);
+    }
+
+    /// Whether any deck could put light out. The top bar's BLACKOUT shows
+    /// while this holds.
+    pub fn any_armed(&self) -> bool {
+        let decks = self.decks.lock().unwrap_or_else(|e| e.into_inner());
+        decks.iter().any(|d| d.safety.is_armed())
+    }
+
+    /// Dark, now: disarm every deck, end any calibration, blank the DAC.
+    ///
+    /// Every deck, not the selected one — selecting an armed deck sends it.
+    /// And the calibration too, because while one exists the render hook
+    /// leaves the DAC to it, and a calibration only steps while it is on
+    /// screen: stalled offscreen, the DAC would replay its last ring.
+    pub fn blackout(&mut self) {
+        {
+            let mut decks = self.decks.lock().unwrap_or_else(|e| e.into_inner());
+            for deck in decks.iter_mut() {
+                deck.safety.disarm();
+            }
+        }
+        #[cfg(all(feature = "laser-dac", feature = "webcam"))]
+        self.calib_stop();
+        #[cfg(feature = "laser-dac")]
+        if let Some(out) = &self.dac.output {
+            out.blank();
+        }
+    }
+
+    /// The OUTPUT card's pill: whether the beam can go out.
+    pub fn status(&self) -> (&'static str, rustjay_gui::egui_widgets::PillState) {
+        #[cfg(feature = "laser-dac")]
+        let dac = self.dac.output.as_ref().map(|o| o.connected());
+        #[cfg(not(feature = "laser-dac"))]
+        let dac = None;
+        laser_status(dac, self.any_armed())
+    }
+
+    /// The OUTPUT card's body: which deck goes out, ARM, the scanner, the DAC.
+    ///
+    /// The material, its preview and the scan region are where the beam
+    /// *goes*, and stay in STAGE → Lasers.
+    pub fn output_ui(&mut self, ui: &mut egui::Ui) {
+        let mut decks = self.decks.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(deck) = decks.get_mut(self.selected) {
+            ui.horizontal(|ui| {
+                ui.label("sending");
+                ui.label(egui::RichText::new(&deck.name).strong());
+            });
+
+            // ── safety ────────────────────────────────────────────────────
+            ui.horizontal(|ui| {
+                let armed = deck.safety.is_armed();
+                let label = if armed { "DISARM" } else { "ARM" };
+                let colour = if armed {
+                    egui::Color32::from_rgb(200, 60, 60)
+                } else {
+                    egui::Color32::from_rgb(60, 140, 60)
+                };
+                if ui
+                    .add(egui::Button::new(egui::RichText::new(label).strong()).fill(colour))
+                    .clicked()
+                {
+                    if armed {
+                        deck.safety.disarm();
+                    } else {
+                        deck.safety.arm();
+                    }
+                }
+                if let Some(blocked) = deck.safety.blocked {
+                    ui.label(
+                        egui::RichText::new(blocked.reason())
+                            .color(egui::Color32::from_rgb(220, 160, 60)),
+                    );
+                }
+            });
+
+            // ── scanner ───────────────────────────────────────────────────
+            ui.separator();
+            ui.label(egui::RichText::new("Scanner").strong());
+            ui.add(
+                egui::Slider::new(&mut self.pending.points_per_second, 5_000..=60_000)
+                    .text("points / second"),
+            );
+            ui.add(egui::Slider::new(&mut self.pending.refresh_hz, 10.0..=60.0).text("refresh (Hz)"));
+            ui.label(
+                egui::RichText::new(format!(
+                    "budget: {} points a pass",
+                    self.pending.points(None)
+                ))
+                .size(11.0)
+                .weak(),
+            );
+            if self.pending != deck.budget() && ui.button("Retune").clicked() {
+                self.pending_retune = true;
+            }
+        } else {
+            ui.label(
+                egui::RichText::new("No laser deck — load a material in STAGE → Lasers.")
+                    .size(11.0)
+                    .weak(),
+            );
+        }
+
         // The DAC panel touches `self`, so the decks guard has to go first.
         drop(decks);
         #[cfg(feature = "laser-dac")]
@@ -572,13 +639,34 @@ impl LaserTab {
             ui.separator();
             self.draw_dac(ui);
         }
+        #[cfg(not(feature = "laser-dac"))]
+        ui.label(
+            egui::RichText::new("Hardware output needs the `laser-dac` feature.")
+                .size(11.0)
+                .weak(),
+        );
+    }
+}
+
+/// What the laser card's pill says, from the DAC (`None` when there is none,
+/// else whether it is still connected) and whether any deck is armed.
+///
+/// Armed is red with or without a DAC: arming is the decision to put light
+/// out, and it should read as one before the cable goes in, not after.
+fn laser_status(dac: Option<bool>, armed: bool) -> (&'static str, rustjay_gui::egui_widgets::PillState) {
+    use rustjay_gui::egui_widgets::PillState;
+    match (dac, armed) {
+        (_, true) => ("ARMED", PillState::Offline),
+        (None, false) => ("NO DAC", PillState::Neutral),
+        (Some(false), false) => ("LOST", PillState::Warn),
+        (Some(true), false) => ("SAFE", PillState::Online),
     }
 }
 
 #[cfg(feature = "laser-dac")]
 impl LaserTab {
     fn draw_dac(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("Output").strong());
+        ui.label(egui::RichText::new("DAC").strong());
         ui.horizontal(|ui| {
             if ui.button("Scan for DACs").clicked() {
                 self.dac.found = rustjay_laser::dac::list();
@@ -627,9 +715,6 @@ impl LaserTab {
         if let Some(err) = &self.dac.error {
             ui.colored_label(egui::Color32::from_rgb(220, 90, 90), err);
         }
-
-        #[cfg(all(feature = "laser-dac", feature = "webcam"))]
-        self.calibration_ui(ui);
     }
 
     /// The camera-assisted 4-point wizard.
@@ -685,5 +770,21 @@ impl LaserTab {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::laser_status;
+    use rustjay_gui::egui_widgets::PillState;
+
+    #[test]
+    fn armed_reads_red_with_or_without_a_dac() {
+        assert_eq!(laser_status(None, true), ("ARMED", PillState::Offline));
+        assert_eq!(laser_status(Some(true), true), ("ARMED", PillState::Offline));
+        assert_eq!(laser_status(Some(false), true), ("ARMED", PillState::Offline));
+        assert_eq!(laser_status(None, false), ("NO DAC", PillState::Neutral));
+        assert_eq!(laser_status(Some(false), false), ("LOST", PillState::Warn));
+        assert_eq!(laser_status(Some(true), false), ("SAFE", PillState::Online));
     }
 }

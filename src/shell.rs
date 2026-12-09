@@ -26,15 +26,16 @@ enum Mode {
     Mix,
     /// Projection surfaces, lighting placement and warp.
     Stage,
-    /// The webcam calibration wizard: flash a strip, recover positions.
-    Calibrate,
+    /// Every output — projectors, headless, lighting, LED, laser DAC — and
+    /// whether it is live. Where things *go* on the venue stays in STAGE.
+    Output,
 }
 
 impl Mode {
     const ALL: [(Self, &'static str); 3] = [
         (Self::Mix, "MIX"),
         (Self::Stage, "STAGE"),
-        (Self::Calibrate, "CALIBRATE"),
+        (Self::Output, "OUTPUT"),
     ];
 }
 
@@ -42,7 +43,7 @@ impl Mode {
 ///
 /// `Settings` is deliberately absent — it lives under Edit. `Sync` is folded
 /// into Audio by the host and has no body of its own. `Input` and `Output`
-/// are absent too: the Library's DEVICES rows and the Outputs window own
+/// are absent too: the Library's DEVICES rows and OUTPUT mode own
 /// those jobs, and the engine's versions opened a second capture session on
 /// the same camera and a second NDI/Syphon sender from the hidden main window.
 const VIEW_TABS: [GuiTab; 8] = [
@@ -81,7 +82,10 @@ pub struct KovvbojShell {
     /// Open state per entry in [`VIEW_TABS`].
     builtin_open: [bool; VIEW_TABS.len()],
     show_settings: bool,
-    show_outputs: bool,
+    /// The LED calibration wizard. Not persisted: it is a one-off pre-show
+    /// job, and a run does not survive a restart anyway.
+    #[cfg(feature = "webcam")]
+    show_calibrate: bool,
     show_sequencer: bool,
     show_library: bool,
     show_preview: bool,
@@ -203,7 +207,8 @@ impl KovvbojShell {
             busy: Arc::new(Mutex::new(None)),
             builtin_open: [false; VIEW_TABS.len()],
             show_settings: false,
-            show_outputs: false,
+            #[cfg(feature = "webcam")]
+            show_calibrate: false,
             show_sequencer: false,
             show_library: true,
             show_preview: true,
@@ -253,7 +258,6 @@ impl KovvbojShell {
         self.recording = crate::persistence::default_workspace().load_recording();
         self.show_library = self.prefs.library_open;
         self.show_preview = self.prefs.inspector_open;
-        self.show_outputs = self.prefs.outputs_open;
         self.show_sequencer = self.prefs.sequencer_open;
         for (i, tab) in VIEW_TABS.iter().enumerate() {
             self.builtin_open[i] = self.prefs.open_windows.iter().any(|n| n == tab.name());
@@ -318,7 +322,6 @@ impl KovvbojShell {
             .map(|(_, t)| t.name().to_string())
             .collect();
         let changed = open != self.prefs.open_windows
-            || self.show_outputs != self.prefs.outputs_open
             || self.show_sequencer != self.prefs.sequencer_open
             || self.show_library != self.prefs.library_open
             || self.show_preview != self.prefs.inspector_open;
@@ -326,7 +329,6 @@ impl KovvbojShell {
             return;
         }
         self.prefs.open_windows = open;
-        self.prefs.outputs_open = self.show_outputs;
         self.prefs.sequencer_open = self.show_sequencer;
         self.prefs.library_open = self.show_library;
         self.prefs.inspector_open = self.show_preview;
@@ -682,23 +684,64 @@ impl AnyEguiShell for KovvbojShell {
                         // canvas filling the rest — and scrolls where it needs to.
                         tab(&mut self.stage, ui, app_state, &engine);
                     }
-                    Mode::Calibrate => {
-                        #[cfg(feature = "webcam")]
+                    Mode::Output => {
                         egui::ScrollArea::vertical()
-                            .id_salt("map_scroll")
-                            .show(ui, |ui| tab(&mut self.ledmap, ui, app_state, &engine));
-                        #[cfg(not(feature = "webcam"))]
-                        ui.label("LED mapping needs the `webcam` feature.");
+                            .id_salt("output_scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| tab(&mut self.outputs, ui, app_state, &engine));
                     }
                 }
             });
         });
+
+        // Last, so anything the UI asked of the engine this frame goes first.
+        #[cfg(feature = "projection")]
+        Self::drive_led(app_state, &engine);
 
         self.splash(ui.ctx());
     }
 }
 
 impl KovvbojShell {
+    /// Drive the LED strip through the engine's sACN LedOutput: StartLed and
+    /// StopLed on the enable edge, SetLedPlacement every frame while live, so
+    /// the strip follows its quad as it is dragged.
+    ///
+    /// Every frame, in every mode. It used to run inside the STAGE tab, so a
+    /// strip switched on from anywhere else waited for STAGE to be looked at.
+    /// And only into an empty command slot: the engine takes one command a
+    /// frame, and the per-frame placement overwrote a REC click made in the
+    /// same frame. A skipped frame is simply retried on the next.
+    #[cfg(feature = "projection")]
+    fn drive_led(app_state: &mut dyn std::any::Any, engine: &Arc<Mutex<EngineState>>) {
+        use rustjay_core::OutputCommand;
+        let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>() else {
+            return;
+        };
+        let mut e = engine.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(e.output_command, OutputCommand::None) {
+            return;
+        }
+        let led = state.stage.led_surface.as_ref().filter(|s| s.enabled);
+        match (led, state.led_live) {
+            (Some(s), false) => {
+                e.output_command = OutputCommand::StartLed {
+                    path: s.path.clone(),
+                    priority: s.priority,
+                };
+                state.led_live = true;
+            }
+            (None, true) => {
+                e.output_command = OutputCommand::StopLed;
+                state.led_live = false;
+            }
+            (Some(s), true) => {
+                e.output_command = OutputCommand::SetLedPlacement { quad: Some(s.quad) };
+            }
+            (None, false) => {}
+        }
+    }
+
     /// The launch splash, then the About box — drawn over everything else, so
     /// they go last.
     fn splash(&mut self, ctx: &egui::Context) {
@@ -998,7 +1041,8 @@ impl KovvbojShell {
                             }
                         }
                         ui.separator();
-                        ui.checkbox(&mut self.show_outputs, "Outputs");
+                        #[cfg(feature = "webcam")]
+                        ui.checkbox(&mut self.show_calibrate, "Calibrate");
                         ui.checkbox(&mut self.show_sequencer, "Sequencer");
                         ui.separator();
                         ui.checkbox(&mut self.show_library, "Library");
@@ -1188,6 +1232,29 @@ impl KovvbojShell {
                             }
                         }
 
+                        // Only while a laser could fire, and in every mode: a
+                        // kill switch should not depend on where you are. See
+                        // `LaserTab::blackout` for why it is more than disarm.
+                        #[cfg(feature = "laser")]
+                        if let Some(s) = app_state.downcast_mut::<crate::KovvbojAppState>()
+                            && s.laser.any_armed()
+                            && ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new("BLACKOUT")
+                                            .monospace()
+                                            .size(11.0)
+                                            .strong()
+                                            .color(egui::Color32::WHITE),
+                                    )
+                                    .fill(alert()),
+                                )
+                                .on_hover_text("Laser: disarm every deck and blank the DAC")
+                                .clicked()
+                        {
+                            s.laser.blackout();
+                        }
+
                         let rec = ui
                             .selectable_label(
                                 recording,
@@ -1297,7 +1364,7 @@ impl KovvbojShell {
             });
     }
 
-    /// MIX / STAGE / CALIBRATE, and MIX's focus toggle.
+    /// MIX / STAGE / OUTPUT, and MIX's focus toggle.
     ///
     /// The switcher always stays visible: it costs one row, and hiding it would
     /// mean leaving focus just to change mode.
@@ -1459,17 +1526,20 @@ impl KovvbojShell {
 
         // App-owned windows. The open flag is copied into a local so the
         // window can borrow it mutably while the body borrows `self`.
-        if self.show_outputs {
+        #[cfg(feature = "webcam")]
+        if self.show_calibrate {
             let mut open = true;
-            egui::Window::new("Outputs")
+            egui::Window::new("Calibrate")
                 .open(&mut open)
-                .default_width(520.0)
-                // A hint, not a bound — the rows are what keep the window
-                // from growing to the screen, see `OutputsTab`.
-                .max_width(640.0)
+                .default_width(420.0)
                 .vscroll(true)
-                .show(&ctx, |ui| tab(&mut self.outputs, ui, app_state, engine));
-            self.show_outputs = open;
+                .show(&ctx, |ui| tab(&mut self.ledmap, ui, app_state, engine));
+            // A run only advances while it is drawn, so a closed window would
+            // leave the camera open and one LED lit. Closing is stopping.
+            if !open {
+                self.ledmap.stop();
+            }
+            self.show_calibrate = open;
         }
 
         if self.show_sequencer {

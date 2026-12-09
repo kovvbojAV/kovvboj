@@ -492,9 +492,6 @@ pub struct UiPrefs {
     /// reopen the wrong window.
     #[serde(default)]
     pub open_windows: Vec<String>,
-    /// Whether the Outputs window is showing.
-    #[serde(default)]
-    pub outputs_open: bool,
     /// Whether the Sequencer window is showing.
     #[serde(default)]
     pub sequencer_open: bool,
@@ -528,7 +525,6 @@ impl Default for UiPrefs {
             library_width: default_library_width(),
             inspector_width: default_inspector_width(),
             open_windows: Vec::new(),
-            outputs_open: false,
             sequencer_open: false,
             inspector_open: true,
             library_open: true,

@@ -232,8 +232,12 @@ pub fn assets_dir() -> std::path::PathBuf {
 
 #[cfg(feature = "api")]
 pub mod api_state;
+#[cfg(all(feature = "api", feature = "mixer"))]
+mod app_commands;
 pub mod control;
 pub mod keymap;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 pub mod persistence;
 #[cfg(feature = "mixer")]
 pub mod previs;
@@ -398,6 +402,12 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub projection_handle: Option<std::sync::Arc<std::sync::Mutex<dyn std::any::Any + Send>>>,
+    /// Whether the LED strip's StartLed has gone out and no StopLed since.
+    /// Driven by the shell every frame; the engine reports nothing back, so
+    /// this is what OUTPUT's LED pill can honestly say.
+    #[serde(skip)]
+    #[cfg(feature = "projection")]
+    pub led_live: bool,
     /// Active DMX senders keyed by sampler id. Not serialized; (re)built by the
     /// reconcile loop. Using the sampler id as the key keeps the sender attached
     /// to its output even when outputs are reordered or removed.
@@ -484,6 +494,10 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "mixer")]
     pub params_dirty_request: bool,
+    /// Remote save requests land after this frame's structural edit queues.
+    #[serde(skip)]
+    #[cfg(all(feature = "mixer", feature = "api"))]
+    pub pending_api_save: bool,
     /// Handle to the engine's unified modulation engine, captured on the first
     /// `prepare()`. Lets the save paths (Cmd+S, preset export) snapshot modulation
     /// into the scene even though they don't otherwise have `&EngineState`.
@@ -1180,6 +1194,8 @@ impl Default for KovvbojAppState {
             #[cfg(feature = "projection")]
             projection_handle: None,
             #[cfg(feature = "projection")]
+            led_live: false,
+            #[cfg(feature = "projection")]
             lighting_senders: std::collections::HashMap::new(),
             #[cfg(feature = "projection")]
             lighting_last_frames: std::collections::HashMap::new(),
@@ -1210,6 +1226,8 @@ impl Default for KovvbojAppState {
             pending_effects: Vec::new(),
             #[cfg(feature = "mixer")]
             params_dirty_request: false,
+            #[cfg(all(feature = "mixer", feature = "api"))]
+            pending_api_save: false,
             #[cfg(feature = "sysmon")]
             sys: sysinfo::System::new_all().ok(),
             #[cfg(feature = "sysmon")]
@@ -1348,11 +1366,15 @@ fn build_dmx_frame(
             ));
         }
 
+        let start_universe = match output.output_type {
+            crate::stage::OutputType::Sacn => seg.start_universe.max(1),
+            _ => seg.start_universe,
+        };
         rustjay_lighting::pack_fixtures(
             &mut frame,
             footprint,
             &fixtures,
-            seg.start_universe,
+            start_universe,
             seg.start_channel,
         );
     }
@@ -2942,6 +2964,27 @@ impl EffectPlugin for KovvbojRootPlugin {
 
         #[cfg(feature = "mixer")]
         {
+            #[cfg(feature = "api")]
+            {
+                let commands = engine
+                    .app_command_queue
+                    .lock()
+                    .map(|mut queue| std::mem::take(&mut *queue))
+                    .unwrap_or_default();
+                for value in commands {
+                    let result = serde_json::from_value::<crate::api_state::AppCommand>(value)
+                        .map_err(|error| error.to_string())
+                        .and_then(|command| app_commands::apply(state, command));
+                    if let Err(error) = result {
+                        engine.notify(
+                            format!("Remote show command failed: {error}"),
+                            rustjay_core::NotificationLevel::Error,
+                            std::time::Duration::from_secs(6),
+                        );
+                    }
+                }
+            }
+
             // Undo / redo land here: replay the recorded graph, then let the
             // usual params_dirty pass re-register everything under the restored
             // uuids.
@@ -3222,7 +3265,7 @@ impl EffectPlugin for KovvbojRootPlugin {
         if engine.web_enabled
             && let Ok(mixer) = self.mixer.lock()
         {
-            let snapshot = build_kovvboj_snapshot(&mixer, &state.registry, engine);
+            let snapshot = build_kovvboj_snapshot(&mixer, state, engine);
             if let Ok(mut guard) = engine.app_state.lock() {
                 match serde_json::to_value(&snapshot) {
                     Ok(val) => *guard = Some(val),
@@ -4029,6 +4072,13 @@ impl EffectPlugin for KovvbojRootPlugin {
                     }
                 }
             }
+
+            #[cfg(feature = "api")]
+            if state.pending_api_save {
+                state.pending_api_save = false;
+                drop(mixer_guard);
+                state.save_workspace();
+            }
         }
 
         // Sync headless outputs: add any newly-enabled configs.
@@ -4377,7 +4427,8 @@ impl EffectPlugin for KovvbojRootPlugin {
                                 let profile = profiles.iter().find(|p| p.id == seg.profile);
                                 let footprint = profile.map(|p| p.channels.len()).unwrap_or(3);
                                 let count = (seg.grid[0] as usize) * (seg.grid[1] as usize);
-                                overlap_spans.extend(rustjay_lighting::segment_spans(
+                                overlap_spans.extend(crate::stage::lighting_segment_spans(
+                                    &lo.output_type,
                                     lo.name.clone(),
                                     seg.name.clone(),
                                     seg.start_universe,
@@ -4875,7 +4926,7 @@ impl EffectPlugin for KovvbojRootPlugin {
 #[cfg(all(feature = "mixer", feature = "api"))]
 fn build_kovvboj_snapshot(
     mixer: &Mixer,
-    registry: &Registry,
+    state: &KovvbojAppState,
     engine: &EngineState,
 ) -> KovvbojStateSnapshot {
     use rustjay_mixer::{BlendMode, InputSelect};
@@ -4937,10 +4988,13 @@ fn build_kovvboj_snapshot(
     }
 
     KovvbojStateSnapshot {
+        workspace: state.workspace.dir.to_string_lossy().into_owned(),
         crossfader: live("crossfader", mixer.crossfader),
         channels,
         master_effects,
-        library: registry_to_library(registry),
+        library: registry_to_library(&state.registry),
+        #[cfg(feature = "projection")]
+        lighting_outputs: state.stage.lighting_outputs.clone(),
     }
 }
 
@@ -4950,6 +5004,7 @@ fn registry_to_library(registry: &Registry) -> KovvbojLibrary {
         shaders: registry.shaders.iter().map(source_entry_to_api).collect(),
         images: registry.images.iter().map(source_entry_to_api).collect(),
         videos: registry.videos.iter().map(source_entry_to_api).collect(),
+        streams: registry.streams.iter().map(source_entry_to_api).collect(),
         builtins: registry.builtins.iter().map(source_entry_to_api).collect(),
     }
 }
@@ -4987,6 +5042,32 @@ fn source_entry_to_api(e: &crate::sources::SourceEntry) -> KovvbojSourceEntry {
 #[cfg(all(test, feature = "mixer"))]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "projection")]
+    #[test]
+    fn artnet_output_packs_a_frame_into_universe_zero() {
+        let output = crate::stage::LightingOutput {
+            output_type: crate::stage::OutputType::ArtNet,
+            segments: vec![crate::stage::LightingSegment {
+                grid: [1, 1],
+                start_universe: 0,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let layout = rustjay_projection::AtlasLayout::from_segments(vec![(
+            [1, 1],
+            [0.0, 0.0, 1.0, 1.0],
+        )]);
+        let frame = build_dmx_frame(
+            &output,
+            &crate::stage::builtin_fixture_profiles(),
+            &[0, 0, 255, 255],
+            &layout,
+        );
+        assert_eq!(&frame.get(0).expect("Art-Net universe 0")[..3], &[255, 0, 0]);
+        assert!(frame.get(1).is_none());
+    }
 
     /// The resources root is looked up in a fixed order, and a candidate only
     /// counts when it actually holds the shaders.

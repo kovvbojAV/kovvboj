@@ -5,36 +5,48 @@ Two things decide where your picture goes:
 - **Surfaces**, in STAGE mode. A surface is a shape on the stage canvas that
   shows a source, such as the master, a deck, or a single layer, and can be
   warped to fit a real object.
-- **Outputs**, in **View → Outputs**. An output is a projector, a screen, a
-  stream, or a recording, and it draws one or more surfaces.
+- **Outputs**, in OUTPUT mode. An output is a projector, a screen, a
+  stream, or a recording, and it draws one or more surfaces. OUTPUT also
+  holds your lighting and laser outputs: see [Lighting](lighting.md) and
+  [Lasers](lasers.md).
 
 A new set has one surface, **Main**, showing the master across the whole
 canvas, and one projector drawing it. For a single projector or screen, that's
 all you need.
 
-## The Outputs window
+## OUTPUT mode
 
-![The Outputs window with one projector and one headless output.](img/outputs.png)
+![OUTPUT mode with one projector and one headless output.](img/outputs.png)
 
-Open it from **View → Outputs**.
+Switch the centre column to **OUTPUT**. Every output is a card, grouped
+under **VIDEO**, **LIGHTING**, and **LASER**. A card's top row has its on/off
+tick, its name, a status light, and 🗑 to delete it. The **+** buttons after
+the last card in a group add another.
+
+The status light says:
+
+| Light | Meaning |
+|---|---|
+| **OFF** | The output is turned off. |
+| **STARTING** | It's on, but its window or sender isn't running yet. If it stays like this, it failed to start: check the log. |
+| **LIVE** | It's running. This doesn't mean anyone is receiving it: NDI and Syphon don't report that. |
+| **REC** | It's running and recording. |
 
 ### Projectors
 
 Each projector is a window, usually made fullscreen on a projector or monitor.
-Its row has:
+The window is titled after the projector's name. Its card has:
 
 | Control | What it does |
 |---|---|
-| ☑ and name | Turn the output on or off, and name it. The window is titled after the name. |
+| **type** | What the output does. See below. |
 | **size** | The output resolution. |
 | **monitor** | Which display to go fullscreen on. |
 | **surfaces** | Which surfaces this projector draws. Tick several to build one projector's picture out of several surfaces. |
-| **type** | What the output does. See below. |
 | **rotate** | Rotate the whole output by 0°, 90°, 180°, or 270°, for a projector mounted on its side. |
 | **Fullscreen** | Toggle fullscreen on the chosen monitor. |
-| 🗑 | Delete this output. |
 
-**+ Add projector** adds another one.
+**+ Projector** adds another one.
 
 ### Output types
 
@@ -53,17 +65,8 @@ The top bar shows a pill for each sender while it's live.
 
 A headless output renders a **surface** without opening a window. Use it to
 send a surface over NDI, Syphon, or Spout, or to record it, without using a
-screen. **+ Add headless** adds one. Each has its own on/off tick, size,
-**surface**, and **type**.
-
-### Edge blend
-
-With two or more overlapping projectors, tick the sides that overlap under
-**Edge Blend** (Left, Right, Top, Bottom) to fade them into each other. Each
-ticked side gets a **width** (how far the fade reaches) and a **γ** (gamma), to
-even out the brightness where the two projectors overlap. Edge
-blending runs on the projector's finished picture, after warping, so the
-overlap lines up with what the projector actually throws.
+screen. **+ Headless** adds one. Each card has its own on/off tick,
+**type**, **size**, and **surface**.
 
 ## STAGE mode: surfaces
 
@@ -93,6 +96,16 @@ Select a surface to edit it under **Geometry**:
     projectors.
 - **Warp**: **Corner Pin** drags four corners to fit a flat surface seen at an
   angle. **Mesh** gives a grid of points for curved or uneven surfaces.
+
+### Edge blend
+
+With two or more overlapping projectors, tick the sides that overlap under
+**Edge blend · all projectors**, below the surface's settings in the SURFACES
+tab (Left, Right, Top, Bottom), to fade them into each other. The canvas shows
+the fade bands. Each ticked side gets a **width** (how far the fade reaches)
+and a **γ** (gamma), to even out the brightness where the two projectors
+overlap. Edge blending runs on every projector's finished picture, after
+warping, so the overlap lines up with what the projector actually throws.
 
 ## Recording
 

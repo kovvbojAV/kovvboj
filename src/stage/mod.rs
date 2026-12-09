@@ -1046,7 +1046,7 @@ pub struct LightingSegment {
     /// derived from the referenced [`FixtureProfile`].
     #[serde(default)]
     pub footprint: u8,
-    /// 1-based DMX start universe.
+    /// DMX start universe. Art-Net allows 0–32767; sACN starts at 1.
     pub start_universe: u16,
     /// 1-based DMX start channel within the start universe.
     pub start_channel: u16,
@@ -1088,6 +1088,34 @@ fn full_region() -> [f32; 4] {
 
 fn default_profile_id() -> String {
     "rgb".to_string()
+}
+
+/// Patch spans for the selected wire protocol. The shared lighting helper is
+/// sACN-oriented and clamps universe 0 to 1; Art-Net's PortAddress includes 0.
+pub fn lighting_segment_spans(
+    output_type: &OutputType,
+    owner: impl Into<String>,
+    detail: impl Into<String>,
+    start_universe: u16,
+    start_channel: u16,
+    footprint: usize,
+    fixture_count: usize,
+) -> Vec<rustjay_lighting::PatchSpan> {
+    let artnet_zero = *output_type == OutputType::ArtNet && start_universe == 0;
+    let mut spans = rustjay_lighting::segment_spans(
+        owner,
+        detail,
+        start_universe.max(1),
+        start_channel,
+        footprint,
+        fixture_count,
+    );
+    if artnet_zero {
+        for span in &mut spans {
+            span.universe = span.universe.wrapping_sub(1);
+        }
+    }
+    spans
 }
 
 /// Re-export lighting vocabulary that is serde-compatible and shared with
@@ -1836,6 +1864,14 @@ mod tests {
 
         assert!((w_px - h_px).abs() < 0.01, "{w_px}px wide vs {h_px}px tall");
         assert!((w_px - 384.0).abs() < 0.01, "expected 384px, got {w_px}");
+    }
+
+    #[test]
+    fn artnet_patch_display_starts_at_universe_zero_and_wraps_to_one() {
+        let spans = lighting_segment_spans(&OutputType::ArtNet, "bar", "segment", 0, 510, 3, 2);
+        assert_eq!(spans.len(), 2);
+        assert_eq!((spans[0].universe, spans[0].start, spans[0].end), (0, 510, 512));
+        assert_eq!((spans[1].universe, spans[1].start, spans[1].end), (1, 1, 3));
     }
 
     fn stage_with(n: usize) -> KovvbojStage {
