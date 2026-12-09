@@ -4256,7 +4256,15 @@ mod egui_impl {
                                 #[cfg(not(feature = "laser"))]
                                 ui.label("Laser decks need the `laser` feature.");
                             }
-                            StageLayer::Surfaces => draw_surface_properties(ui, state),
+                            StageLayer::Surfaces => {
+                                draw_surface_properties(ui, state);
+                                // The same 400pt column as the properties above.
+                                ui.vertical_centered(|ui| {
+                                    ui.set_max_width(400.0);
+                                    ui.separator();
+                                    draw_edge_blend(ui, state);
+                                });
+                            }
                         });
                 });
 
@@ -7433,6 +7441,65 @@ mod egui_impl {
         }
     }
 
+    /// Edge blend: one config, applied to every projector's finished frame.
+    ///
+    /// Here rather than in OUTPUT because the canvas draws the bands it sets —
+    /// the controls belong beside what they preview.
+    #[cfg(feature = "projection")]
+    fn draw_edge_blend(ui: &mut egui::Ui, state: &mut KovvbojAppState) {
+        ui.label(egui::RichText::new("Edge blend · all projectors").strong())
+            .on_hover_text("Fade overlapping projectors into each other. Applied to each projector's finished picture, after warping; the bands show on the canvas.");
+        let mut config = rustjay_projection::EdgeBlendConfig::default();
+        if let Some(sync) = &state.stage.edge_blend_sync
+            && let Ok(g) = sync.lock()
+        {
+            config = g.config;
+        }
+        let mut dirty = false;
+        let mut edge_ui = |ui: &mut egui::Ui,
+                           edge: &mut rustjay_projection::EdgeBlendEdge,
+                           label: &str| {
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut edge.enabled, label).changed() {
+                    dirty = true;
+                }
+                if edge.enabled {
+                    let width_label = ui.label("width:");
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut edge.width)
+                                .speed(0.001)
+                                .range(0.0..=0.5),
+                        )
+                        .labelled_by(width_label.id)
+                        .changed()
+                    {
+                        dirty = true;
+                    }
+                    let gamma_label = ui.label("γ:");
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut edge.gamma)
+                                .speed(0.1)
+                                .range(0.5..=4.0),
+                        )
+                        .labelled_by(gamma_label.id)
+                        .changed()
+                    {
+                        dirty = true;
+                    }
+                }
+            });
+        };
+        edge_ui(ui, &mut config.left, "Left");
+        edge_ui(ui, &mut config.right, "Right");
+        edge_ui(ui, &mut config.top, "Top");
+        edge_ui(ui, &mut config.bottom, "Bottom");
+        if dirty {
+            state.stage.publish_edge_blend(config);
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Stub tabs (Phase 8+)
     // ─────────────────────────────────────────────────────────────────────────
@@ -7454,59 +7521,7 @@ mod egui_impl {
                 .expect("OutputsTab expects KovvbojAppState");
 
             #[cfg(feature = "projection")]
-            {
-                video_section(ui, state);
-
-                // Edge-blend controls
-                ui.label(egui::RichText::new("Edge Blend").strong());
-                let mut config = rustjay_projection::EdgeBlendConfig::default();
-                if let Some(sync) = &state.stage.edge_blend_sync
-                    && let Ok(g) = sync.lock()
-                {
-                    config = g.config;
-                }
-                let mut dirty = false;
-                let mut edge_ui = |ui: &mut egui::Ui,
-                                   edge: &mut rustjay_projection::EdgeBlendEdge,
-                                   label: &str| {
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut edge.enabled, label).changed() {
-                            dirty = true;
-                        }
-                        if edge.enabled {
-                            ui.label("width:");
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut edge.width)
-                                        .speed(0.001)
-                                        .range(0.0..=0.5),
-                                )
-                                .changed()
-                            {
-                                dirty = true;
-                            }
-                            ui.label("γ:");
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut edge.gamma)
-                                        .speed(0.1)
-                                        .range(0.5..=4.0),
-                                )
-                                .changed()
-                            {
-                                dirty = true;
-                            }
-                        }
-                    });
-                };
-                edge_ui(ui, &mut config.left, "Left");
-                edge_ui(ui, &mut config.right, "Right");
-                edge_ui(ui, &mut config.top, "Top");
-                edge_ui(ui, &mut config.bottom, "Bottom");
-                if dirty {
-                    state.stage.publish_edge_blend(config);
-                }
-            }
+            video_section(ui, state);
 
             #[cfg(not(feature = "projection"))]
             {
