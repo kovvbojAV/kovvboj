@@ -75,8 +75,11 @@ group, and the ☆ star pins a row to the top of its group. **Add file…**,
 - **MIX**: the decks and the master. This is where you play.
 - **STAGE**: output surfaces, projection mapping, and lighting placement. See
   [Outputs](outputs.md).
-- **CALIBRATE**: camera calibration for LED strips. See
-  [Lighting](lighting.md).
+- **OUTPUT**: every output (projectors, streams, recordings, lighting, and
+  lasers) and whether each is live. See [Outputs](outputs.md).
+
+Camera calibration for LED strips is in **View → Calibrate**. See
+[Lighting](lighting.md).
 
 In MIX mode, the **⛶** button at the top right hides the library and inspector
 so the decks get the whole window. Press **Esc** to bring them back.
@@ -119,8 +122,8 @@ its settings.
 5. **Crossfade.** Drag the A–B fader, or press **TAKE** (**⌘T**) to fade to
    the other deck over the set time.
 6. **Send it out.** The Projector 1 window already shows the master. Move it
-   to your projector and make it fullscreen, or set it up in
-   **View → Outputs**. See [Outputs](outputs.md).
+   to your projector and make it fullscreen, or set it up in **OUTPUT**
+   mode. See [Outputs](outputs.md).
 7. **Save.** Press **⌘S**. Next time you launch, KOVVBOJ opens this workspace
    as you left it.
 

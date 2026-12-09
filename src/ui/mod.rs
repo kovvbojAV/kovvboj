@@ -224,14 +224,12 @@ impl StageTab {
     }
 }
 
-/// Outputs tab — window/display/NDI/stream/record assignment.
+/// OUTPUT mode: a card per output — projectors, headless, lighting, the LED
+/// strip's drive, the laser DAC — and whether each is live.
 ///
-/// Recording is per output: a row whose type is Recording arms with ⏺, and
-/// `prepare` starts and stops the recorder every frame, whether or not this
-/// window is open. The engine's own recorder of the hidden main window used
-/// to have a section here too, with a second reconciler for the per-output
-/// recordings that ran only while the window was drawn and disagreed with
-/// `prepare` on codec and path; whichever ran first in a frame won.
+/// Recording is per output: a card whose type is Recording arms with ⏺, and
+/// `prepare` starts and stops the recorder every frame, whatever mode is
+/// showing.
 #[derive(Default)]
 pub struct OutputsTab;
 
