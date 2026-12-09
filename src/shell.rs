@@ -718,9 +718,7 @@ impl KovvbojShell {
         let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>() else {
             return;
         };
-        let Ok(mut e) = engine.lock() else {
-            return;
-        };
+        let mut e = engine.lock().unwrap_or_else(|e| e.into_inner());
         if !matches!(e.output_command, OutputCommand::None) {
             return;
         }
