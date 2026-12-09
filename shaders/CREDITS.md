@@ -34,7 +34,7 @@ glslsandbox entries state no licence. "—" = unknown; fill in when you find it.
 | `ColorCycle.fs` | GhostArcade | — | not stated |
 | `ConcentricRings.fs` | GhostArcade | — | not stated |
 | `Drunken_Holodeck_XlKSzw.fs` | — | [Shadertoy XlKSzw](https://www.shadertoy.com/view/XlKSzw) | CC BY-NC-SA 3.0 (Shadertoy default) |
-| `Film look.fs` | AI-generated (ChatGPT) | — | none |
+| `Film look.fs` | KOVVBOJ (rewrite; control names from an AI-generated original) | — | MIT OR Apache-2.0 (this repo) |
 | `Geometry Engine.fs` | — | [Shadertoy Xd2XWR](https://www.shadertoy.com/view/Xd2XWR) | CC BY-NC-SA 3.0 (stated) |
 | `Kingdom's_&_Castle_Clouds_4dXczH.fs` | — | [Shadertoy 4dXczH](https://www.shadertoy.com/view/4dXczH) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `LOD_bokeh_blur_4tjfWd.fs` | battlebottle (modified from 4d2Xzw); ported for KOVVBOJ | [Shadertoy 4tjfWd](https://www.shadertoy.com/view/4tjfWd) | CC BY-NC-SA 3.0 (Shadertoy default) |
