@@ -6155,6 +6155,13 @@ mod egui_impl {
                             );
                         });
                     if light.output_type != prev_type {
+                        for segment in &mut light.segments {
+                            segment.start_universe = match light.output_type {
+                                crate::stage::OutputType::ArtNet => segment.start_universe.min(32767),
+                                crate::stage::OutputType::Sacn => segment.start_universe.max(1),
+                                _ => segment.start_universe,
+                            };
+                        }
                         light_dirty = true;
                     }
                     if ui.button("🗑").clicked() {
@@ -6415,11 +6422,15 @@ mod egui_impl {
                                     if seg.profile != prev_profile {
                                         light_dirty = true;
                                     }
+                                    let universe_range = match light.output_type {
+                                        crate::stage::OutputType::ArtNet => 0..=32767,
+                                        _ => 1..=63999,
+                                    };
                                     if ui
                                         .add(
                                             egui::DragValue::new(&mut seg.start_universe)
                                                 .speed(1)
-                                                .range(1..=63999),
+                                                .range(universe_range),
                                         )
                                         .changed()
                                     {
@@ -6446,7 +6457,8 @@ mod egui_impl {
                                         .map(|p| p.channels.len())
                                         .unwrap_or(3);
                                     let count = (seg.grid[0] as usize) * (seg.grid[1] as usize);
-                                    let spans = rustjay_lighting::segment_spans(
+                                    let spans = crate::stage::lighting_segment_spans(
+                                        &light.output_type,
                                         &light.name,
                                         &seg.name,
                                         seg.start_universe,

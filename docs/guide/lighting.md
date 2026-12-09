@@ -47,7 +47,8 @@ An output holds **segments**, and each segment is a group of fixtures. Click
   **RGB**, **GRB**, **BGR** (3 channels), **RGBW**, **RGB + Dimmer**, and
   **Dimmer + RGB** (4 channels). The full list is under **Fixture Profiles**.
 - **start universe** and **start channel**: where the first fixture is
-  patched. The rest follow on, using the profile's channel count.
+  patched. The rest follow on, using the profile's channel count. Art-Net
+  accepts universe **0** through **32767**; sACN starts at universe 1.
 - **colour**: trims applied after gamma. These are brightness, per-channel
   red/green/blue gain, a master dimmer (for fixtures with a dimmer channel),
   the white mode (for RGBW), and optional amber and UV derived from the

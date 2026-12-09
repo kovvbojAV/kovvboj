@@ -108,7 +108,8 @@ and MAP modes; everything else opens as windows from the View menu.
 - **External control** — the Web parameter server, OSC, and MIDI all reach
   into any mapped parameter, including the master dimmer. Arm MIDI-learn or
   LFO-assign from the MIDI / Modulation windows, then click a control in the
-  inspector to bind it.
+  inspector to bind it. The optional `kovvboj-mcp` stdio companion uses the
+  authenticated app API for AI-assisted show setup and lighting patches.
 
 ## Where to look
 

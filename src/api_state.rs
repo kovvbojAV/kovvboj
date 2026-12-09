@@ -6,11 +6,13 @@
 //! the schema lives entirely in the app. The snapshot is rebuilt each frame
 //! with live (modulated) values, so HTTP reads and WebSocket deltas stay fresh.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// App-level snapshot published by Kovvboj.
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct KovvbojStateSnapshot {
+    /// Workspace containing the live show.
+    pub workspace: String,
     /// Mixer crossfader value (live).
     pub crossfader: f32,
     /// All mixer channels.
@@ -19,6 +21,49 @@ pub struct KovvbojStateSnapshot {
     pub master_effects: Vec<KovvbojEffect>,
     /// Library/registry snapshot.
     pub library: KovvbojLibrary,
+    /// Pixel-mapped lighting patches, including Art-Net universes.
+    #[cfg(feature = "projection")]
+    pub lighting_outputs: Vec<crate::stage::LightingOutput>,
+}
+
+/// A structural or persistence command accepted through `/api/app/command`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AppCommand {
+    AddLayer {
+        /// Library id, exact name, or source path.
+        source: String,
+        /// 0 for deck A, 1 for deck B, or no deck preference.
+        deck: Option<usize>,
+    },
+    AddEffect {
+        /// Shader id, exact name, or path.
+        shader: String,
+        /// Layer id/name. Omit to add to the master chain.
+        layer: Option<String>,
+    },
+    RemoveLayer {
+        /// Layer id or exact name.
+        layer: String,
+    },
+    #[serde(rename = "configure_artnet")]
+    ConfigureArtNet { config: ArtNetConfig },
+    SaveShow,
+}
+
+/// Complete single-segment Art-Net configuration supplied by MCP.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtNetConfig {
+    pub name: String,
+    pub enabled: bool,
+    pub dest_ip: String,
+    pub gamma: f32,
+    pub fps: f32,
+    pub universe: u16,
+    pub channel: u16,
+    pub columns: u16,
+    pub rows: u16,
+    pub profile: String,
 }
 
 /// One mixer channel.
@@ -89,6 +134,8 @@ pub struct KovvbojLibrary {
     pub images: Vec<KovvbojSourceEntry>,
     /// Video files.
     pub videos: Vec<KovvbojSourceEntry>,
+    /// Configured live streams.
+    pub streams: Vec<KovvbojSourceEntry>,
     /// Built-in generators.
     pub builtins: Vec<KovvbojSourceEntry>,
 }
