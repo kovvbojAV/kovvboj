@@ -2702,6 +2702,7 @@ dependencies = [
  "syphon-core",
  "sysinfo",
  "tokio",
+ "usvg",
  "uuid",
  "wgpu",
  "winit",
