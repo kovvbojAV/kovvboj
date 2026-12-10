@@ -123,18 +123,7 @@ impl SpatialRuntime {
             return;
         };
         let scene = scene.lock().unwrap_or_else(|e| e.into_inner());
-        overlay(frame, scene.probes().latest_frame(), &self.fixtures);
-    }
-}
-
-fn overlay(frame: &mut DmxFrame, rig: &DmxFrame, fixtures: &[FixtureRow]) {
-    for f in fixtures {
-        let Some(data) = rig.get(f.universe) else {
-            continue;
-        };
-        // A fixture is never split across universes, so this stays in range.
-        let span = f.channel as usize - 1..f.channel as usize - 1 + f.channels;
-        frame.universe_mut(f.universe)[span.clone()].copy_from_slice(&data[span]);
+        crate::stage::overlay(frame, scene.probes().latest_frame(), &self.spans(""));
     }
 }
 
@@ -334,31 +323,3 @@ pub fn render(
 
 /// Aspect of the 3D view, for the canvas to fit it.
 pub const VIEW_ASPECT: f32 = VIEW[0] as f32 / VIEW[1] as f32;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The rig's fixtures land on their own channels and leave the device's
-    /// segments alone, even in a universe they share.
-    #[test]
-    fn overlay_writes_only_the_rigs_channels() {
-        let row = |universe, channel| FixtureRow {
-            name: "LED".into(),
-            pixels: 1,
-            universe,
-            channel,
-            channels: 4,
-        };
-        let mut rig = DmxFrame::new();
-        rig.universe_mut(1)[9..13].copy_from_slice(&[1, 2, 3, 255]);
-        rig.universe_mut(2)[..4].copy_from_slice(&[4, 5, 6, 255]);
-        let mut frame = DmxFrame::new();
-        frame.universe_mut(1)[..3].copy_from_slice(&[9, 9, 9]);
-        overlay(&mut frame, &rig, &[row(1, 10), row(2, 1)]);
-        let one = frame.get(1).unwrap();
-        assert_eq!(&one[..3], &[9, 9, 9]);
-        assert_eq!(&one[9..13], &[1, 2, 3, 255]);
-        assert_eq!(&frame.get(2).unwrap()[..4], &[4, 5, 6, 255]);
-    }
-}

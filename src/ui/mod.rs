@@ -6368,7 +6368,7 @@ mod egui_impl {
             }
             ui.label(format!("{} LEDs loaded", led.points.len()));
             ui.label(
-                egui::RichText::new("Turn the strip on, and set its sACN priority, in OUTPUT.")
+                egui::RichText::new("Send it from a lighting output in OUTPUT: + LED map.")
                     .size(11.0)
                     .weak(),
             );
@@ -7890,6 +7890,10 @@ mod egui_impl {
                     .unwrap_or(u16::from(o.output_type == OutputType::Sacn))
             })
             .collect();
+        // Like the rig, the LED map goes out with one device.
+        let led_free = state.stage.led_surface.is_some()
+            && !state.stage.lighting_outputs.iter().any(|o| o.led_map);
+        let led_path = state.stage.led_surface.as_ref().map(|l| l.path.clone());
         let mut flow = CardFlow::new(ui);
         for (i, light) in state.stage.lighting_outputs.iter_mut().enumerate() {
             let running = light
@@ -7990,6 +7994,41 @@ mod egui_impl {
                         .size(11.0)
                         .weak(),
                     );
+                    if light.led_map {
+                        ui.horizontal(|ui| {
+                            ui.label("LED map");
+                            let universes = match &state.led_map {
+                                Some((_, Some((_, spans)))) => {
+                                    let lo = spans.iter().map(|s| s.universe).min();
+                                    let hi = spans.iter().map(|s| s.universe).max();
+                                    match (lo, hi) {
+                                        (Some(lo), Some(hi)) if lo == hi => format!("U{lo}"),
+                                        (Some(lo), Some(hi)) => format!("U{lo}–U{hi}"),
+                                        _ => "no LEDs".to_string(),
+                                    }
+                                }
+                                Some((_, None)) => "map won't load".to_string(),
+                                None => "loading…".to_string(),
+                            };
+                            ui.label(egui::RichText::new(universes).size(11.0).weak());
+                            if icon_button(ui, Icon::X, "Stop sending the LED map here").clicked() {
+                                light.led_map = false;
+                                dirty = true;
+                            }
+                        });
+                        if let Some(path) = &led_path {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{path} · each LED at its map's address · placed in STAGE → Lighting"
+                                ))
+                                .size(11.0)
+                                .weak(),
+                            );
+                        }
+                    } else if led_free && ui.button("+ LED map").clicked() {
+                        light.led_map = true;
+                        dirty = true;
+                    }
                     #[cfg(feature = "spatial")]
                     {
                         let mut drop_rig = false;
@@ -8056,36 +8095,6 @@ mod egui_impl {
                     }
                 });
             }));
-        }
-
-        // The LED strip exists once it has a map, which is loaded and placed
-        // in STAGE; here it is only switched on.
-        if let Some(led) = state.stage.led_surface.as_mut() {
-            flow.item(ui, CARD_OUTER, |ui| {
-                output_card(ui, "LED", |ui| {
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut led.enabled, "Drive sACN output");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let (label, pill) = output_status(led.enabled, state.led_live, false);
-                            status_pill(ui, label, pill);
-                        });
-                    });
-                    egui::Grid::new("led_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                        let label = ui.label("priority");
-                        ui.add(egui::Slider::new(&mut led.priority, 0..=200))
-                            .labelled_by(label.id);
-                        ui.end_row();
-                    });
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} LEDs · map and placement in STAGE → Lighting",
-                            led.points.len()
-                        ))
-                        .size(11.0)
-                        .weak(),
-                    );
-                });
-            });
         }
 
         flow.item(ui, 120.0, |ui| add = ui.button("+ Lighting").clicked());

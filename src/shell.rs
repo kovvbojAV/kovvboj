@@ -694,54 +694,11 @@ impl AnyEguiShell for KovvbojShell {
             });
         });
 
-        // Last, so anything the UI asked of the engine this frame goes first.
-        #[cfg(feature = "projection")]
-        Self::drive_led(app_state, &engine);
-
         self.splash(ui.ctx());
     }
 }
 
 impl KovvbojShell {
-    /// Drive the LED strip through the engine's sACN LedOutput: StartLed and
-    /// StopLed on the enable edge, SetLedPlacement every frame while live, so
-    /// the strip follows its quad as it is dragged.
-    ///
-    /// Every frame, in every mode. It used to run inside the STAGE tab, so a
-    /// strip switched on from anywhere else waited for STAGE to be looked at.
-    /// And only into an empty command slot: the engine takes one command a
-    /// frame, and the per-frame placement overwrote a REC click made in the
-    /// same frame. A skipped frame is simply retried on the next.
-    #[cfg(feature = "projection")]
-    fn drive_led(app_state: &mut dyn std::any::Any, engine: &Arc<Mutex<EngineState>>) {
-        use rustjay_core::OutputCommand;
-        let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>() else {
-            return;
-        };
-        let mut e = engine.lock().unwrap_or_else(|e| e.into_inner());
-        if !matches!(e.output_command, OutputCommand::None) {
-            return;
-        }
-        let led = state.stage.led_surface.as_ref().filter(|s| s.enabled);
-        match (led, state.led_live) {
-            (Some(s), false) => {
-                e.output_command = OutputCommand::StartLed {
-                    path: s.path.clone(),
-                    priority: s.priority,
-                };
-                state.led_live = true;
-            }
-            (None, true) => {
-                e.output_command = OutputCommand::StopLed;
-                state.led_live = false;
-            }
-            (Some(s), true) => {
-                e.output_command = OutputCommand::SetLedPlacement { quad: Some(s.quad) };
-            }
-            (None, false) => {}
-        }
-    }
-
     /// The launch splash, then the About box — drawn over everything else, so
     /// they go last.
     fn splash(&mut self, ctx: &egui::Context) {

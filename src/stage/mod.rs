@@ -241,19 +241,22 @@ impl KovvbojSurface {
 }
 
 /// A placeable freeform-LED surface: a recovered `ledmap.json` positioned on the
-/// stage canvas via a quad (`[TL, TR, BR, BL]` in `[0,1]`), driven to the sACN
-/// LED output. Unlike grid [`LightingOutput`]s, the sample positions are the
-/// LEDs' own recovered `(u,v)` (mapped through the quad), not a `cols×rows` grid.
+/// stage canvas via a quad (`[TL, TR, BR, BL]` in `[0,1]`), and sent by the
+/// [`LightingOutput`] that carries it (`led_map`). Unlike segments, the sample
+/// positions are the LEDs' own recovered `(u,v)` (mapped through the quad),
+/// not a `cols×rows` grid, and each LED keeps the address in its map.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LedSurface {
     /// Path to the `ledmap.json`.
     pub path: String,
     /// Placement quad on the stage canvas: `[TL, TR, BR, BL]`, normalized.
     pub quad: [[f32; 2]; 4],
-    /// Whether the sACN LED output is live.
+    /// Legacy: the old LED output's switch and sACN priority, from before a
+    /// lighting output carried the strip. Read once on load, to move a lit
+    /// strip onto an output (see [`KovvbojStage::migrate_legacy_segments`]).
+    #[serde(default, skip_serializing)]
     pub enabled: bool,
-    /// sACN priority (0–200).
-    #[serde(default = "led_priority_default")]
+    #[serde(default = "led_priority_default", skip_serializing)]
     pub priority: u8,
     /// Runtime cache of each LED's `(u,v)` loaded from `path`, for drawing.
     #[serde(skip)]
@@ -653,6 +656,25 @@ impl KovvbojStage {
     /// Migrate pre-M3 single-segment lighting outputs into the multi-segment
     /// `segments` table. Idempotent.
     pub fn migrate_legacy_segments(&mut self) {
+        // A strip that was on keeps going out, now from an output of its own
+        // that sends what the old LED output did: sACN multicast.
+        if let Some(led) = self.led_surface.as_mut()
+            && std::mem::take(&mut led.enabled)
+            && !self.lighting_outputs.iter().any(|o| o.led_map)
+        {
+            self.lighting_outputs.push(LightingOutput {
+                name: "LED".to_string(),
+                enabled: true,
+                output_type: OutputType::Sacn,
+                transport: LightingTransport {
+                    priority: led.priority,
+                    ..LightingTransport::default()
+                },
+                segments: Vec::new(),
+                led_map: true,
+                ..LightingOutput::default()
+            });
+        }
         for output in &mut self.lighting_outputs {
             output.migrate_legacy_segment();
         }
@@ -1020,6 +1042,9 @@ pub struct LightingOutput {
     /// one stream, so they can share universes.
     #[serde(default)]
     pub spatial: Option<SpatialPatch>,
+    /// Whether this device sends the LED surface, at its map's own addresses.
+    #[serde(default)]
+    pub led_map: bool,
     /// Runtime sampler id for this output. Not serialized; rebuilt by reconcile.
     #[cfg(feature = "projection")]
     #[serde(skip)]
@@ -1034,7 +1059,8 @@ impl LightingOutput {
         {
             self.segments.push(seg);
         }
-        if self.segments.is_empty() {
+        // A device carrying the rig or the LED map may have no segments.
+        if self.segments.is_empty() && self.spatial.is_none() && !self.led_map {
             self.segments.push(LightingSegment::default());
         }
     }
@@ -1051,6 +1077,7 @@ impl Default for LightingOutput {
             segments: vec![LightingSegment::default()],
             legacy_segment: None,
             spatial: None,
+            led_map: false,
             #[cfg(feature = "projection")]
             sampler_id: None,
         }
@@ -1235,6 +1262,51 @@ pub fn device_segment_spans(
             )
         })
         .collect()
+}
+
+/// The channels an LED map's LEDs take, at their own addresses. Neighbours on
+/// consecutive channels join into one span, so a strip is a span a universe.
+pub fn led_map_spans(
+    map: &rustjay_ledmap::LedMap,
+    owner: &str,
+) -> Vec<rustjay_lighting::PatchSpan> {
+    let mut spans: Vec<rustjay_lighting::PatchSpan> = Vec::new();
+    for led in &map.leds {
+        // The sampler writes only these letters, and nothing past ch 512.
+        let count = led.order.chars().filter(|c| "RGBW".contains(c.to_ascii_uppercase())).count();
+        let start = led.channel.max(1);
+        if count == 0 || start > 512 {
+            continue;
+        }
+        let end = (start as usize + count - 1).min(512) as u16;
+        match spans.last_mut() {
+            Some(last) if last.universe == led.universe && last.end + 1 == start => last.end = end,
+            _ => spans.push(rustjay_lighting::PatchSpan {
+                owner: owner.to_string(),
+                detail: "LED map".to_string(),
+                universe: led.universe,
+                start,
+                end,
+            }),
+        }
+    }
+    spans
+}
+
+/// Write `src`'s channels in `spans` over `frame`, a lighting device's, so
+/// the device's own channels stay as they are.
+pub fn overlay(
+    frame: &mut rustjay_lighting::DmxFrame,
+    src: &rustjay_lighting::DmxFrame,
+    spans: &[rustjay_lighting::PatchSpan],
+) {
+    for span in spans {
+        let Some(data) = src.get(span.universe) else {
+            continue;
+        };
+        let channels = span.start as usize - 1..span.end as usize;
+        frame.universe_mut(span.universe)[channels.clone()].copy_from_slice(&data[channels]);
+    }
 }
 
 /// Where a lighting device sends, as far as two devices can collide: its
@@ -2011,6 +2083,65 @@ impl rustjay_projection::ProjectionStage for DeckPopoutStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An LED strip packs into one span a universe; overlaying writes only
+    /// the spans, so a device's other channels survive in a shared universe.
+    #[test]
+    fn led_map_spans_join_and_overlay_keeps_other_channels() {
+        let led = |i, universe, channel| rustjay_ledmap::Led {
+            i,
+            u: 0.0,
+            v: 0.0,
+            w: None,
+            universe,
+            channel,
+            order: "GRB".into(),
+            conf: 1.0,
+        };
+        let map = rustjay_ledmap::LedMap {
+            version: rustjay_ledmap::LEDMAP_VERSION,
+            space: rustjay_ledmap::Space::Canvas2d,
+            source: rustjay_ledmap::Source {
+                tool: "test".into(),
+                captured: String::new(),
+                image_wh: [1, 1],
+            },
+            leds: vec![led(0, 1, 1), led(1, 1, 4), led(2, 1, 7), led(3, 2, 1)],
+        };
+        let spans = led_map_spans(&map, "LED");
+        let ranges: Vec<_> = spans.iter().map(|s| (s.universe, s.start, s.end)).collect();
+        assert_eq!(ranges, [(1, 1, 9), (2, 1, 3)]);
+
+        let mut src = rustjay_lighting::DmxFrame::new();
+        src.universe_mut(1)[..9].copy_from_slice(&[7; 9]);
+        src.universe_mut(2)[..3].copy_from_slice(&[8; 3]);
+        let mut frame = rustjay_lighting::DmxFrame::new();
+        frame.universe_mut(1)[9..12].copy_from_slice(&[5, 5, 5]);
+        overlay(&mut frame, &src, &spans);
+        assert_eq!(&frame.get(1).unwrap()[..12], &[7, 7, 7, 7, 7, 7, 7, 7, 7, 5, 5, 5]);
+        assert_eq!(&frame.get(2).unwrap()[..4], &[8, 8, 8, 0]);
+    }
+
+    /// A set saved with the LED output on gets an output that carries the
+    /// strip, at the old priority, and no default segment on it.
+    #[test]
+    fn a_lit_strip_moves_onto_a_lighting_output() {
+        let mut stage: KovvbojStage = serde_json::from_value(serde_json::json!({
+            "surfaces": [], "canvas_size": [1920, 1080], "projectors": [],
+            "headless_outputs": [], "lighting_outputs": [],
+            "led_surface": {"path": "ledmap.json", "quad": [[0,0],[1,0],[1,1],[0,1]],
+                            "enabled": true, "priority": 150}
+        }))
+        .unwrap();
+        stage.migrate_legacy_segments();
+        stage.migrate_legacy_segments();
+        let [led] = stage.lighting_outputs.as_slice() else {
+            panic!("one output, got {}", stage.lighting_outputs.len());
+        };
+        assert!(led.led_map && led.enabled && led.segments.is_empty());
+        assert_eq!((led.output_type.clone(), led.transport.priority), (OutputType::Sacn, 150));
+        assert!(!stage.led_surface.unwrap().enabled);
+    }
 
     /// Inside a device, a shared channel is flagged; between devices, a shared
     /// universe is flagged only when they send to the same place.

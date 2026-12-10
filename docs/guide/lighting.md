@@ -15,9 +15,11 @@ There are two ways to place lights:
 - **A 3D rig** suits pixel bars placed in space: a glTF model of the rig,
   in **STAGE → 3D** (builds with the `spatial` feature).
 
-The outputs themselves, and the switch that turns an LED strip on, are cards
-in **OUTPUT → LIGHTING**. Where the lights sit, and how they're patched, is in
-**STAGE → LIGHTING**, next to the canvas they sample.
+Everything goes out through **lighting outputs**, the cards in
+**OUTPUT → LIGHTING**. An output is one DMX stream to one place, and it can
+carry segments, the LED strip and the 3D rig together. Where the lights sit,
+and how they're patched, is in **STAGE → LIGHTING**, next to the canvas they
+sample.
 
 ![STAGE → LIGHTING: an LED surface on the left, and below the canvas a lighting output of type sACN with one segment.](img/lighting.png)
 
@@ -96,14 +98,24 @@ the strips still until it finishes. It saves the map to the output file.
 
 Closing the window stops a calibration that's still running.
 
+Calibration sends its flashes on its own, over sACN multicast. If the strip
+is already going out from a lighting output, take it off that output first
+(the **×** on its **LED map** row), or the output and the flashes fight
+over the same channels.
+
 ### 2. Play back (LED surface)
 
 In **STAGE → LIGHTING**, click **+ Add LED surface**, type the path of your
 map under **Map file**, and click **Load**. It shows how many LEDs loaded.
 Drag the green corner handles on the canvas to place and warp the map over
-the part of the picture it should show. Then, in **OUTPUT → LIGHTING**, tick
-**Drive sACN output** on the **LED** card to send it, and set its sACN
-priority there.
+the part of the picture it should show. Then, on a lighting output's card in
+**OUTPUT → LIGHTING**, click **+ LED map** to send it with that output. Each
+LED goes out at the universe and channel in its map, so the output's
+protocol, address and priority apply to it. One output carries the strip.
+
+A set saved before outputs carried the strip, with the strip switched on,
+gets an output of its own when it opens: **LED**, sACN multicast, at the old
+priority.
 
 ## A 3D rig
 
