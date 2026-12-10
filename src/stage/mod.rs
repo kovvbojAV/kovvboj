@@ -408,6 +408,8 @@ pub struct SpatialConfig {
     pub camera: OrbitCamera,
     /// Mark each pixel in the colour it is sending.
     pub probe_preview: bool,
+    /// Each virtual projector's nudge, by its name in the model.
+    pub projectors: std::collections::BTreeMap<String, ProjectorNudge>,
 }
 
 impl Default for SpatialConfig {
@@ -417,6 +419,7 @@ impl Default for SpatialConfig {
             source: SpatialSource::Master,
             camera: OrbitCamera::default(),
             probe_preview: true,
+            projectors: Default::default(),
         }
     }
 }
@@ -433,6 +436,21 @@ pub enum SpatialSource {
     Layer(String),
     /// What a STAGE surface shows, by uuid: its source, cropped to it.
     Surface(String),
+    /// The virtual projectors' light: each `PROJECTOR_<name>` in the model
+    /// throws what the STAGE projector of that name shows.
+    Projectors,
+}
+
+/// How a virtual projector is nudged from where the model puts it: moved in
+/// metres, turned in degrees about its own up (yaw) and right (pitch) axes,
+/// and its vertical field of view widened in degrees.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectorNudge {
+    pub offset: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub fov: f32,
 }
 
 /// The 3D view's camera, orbiting `target`: yaw about Y and pitch above the

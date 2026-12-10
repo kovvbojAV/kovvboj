@@ -130,12 +130,27 @@ Blender and export. KOVVBOJ reads it; it doesn't edit it.
   bars won't load.
 - **Surfaces** are meshes named `SURFACE_<name>`, UV-unwrapped. Each shows
   the STAGE surface called `<name>`: its source, cropped to it.
+- **Virtual projectors** are perspective cameras named `PROJECTOR_<name>`.
+  Each throws what the STAGE projector called `<name>` shows onto the model,
+  from the camera's position and lens: a previs of the real projector. It
+  lights the faces turned towards it, but doesn't yet stop at objects, so it
+  also lands on what's behind them. A `SURFACE_` mesh already shows its
+  picture, so it takes no projector light; give a screen a plain name to see
+  a projector land on it.
 - Anything else in the model is scenery.
 
 Load the file under **Rig** in **STAGE → 3D**. The inspector's **Source**
 picks what the bars sample: the master, a deck, a layer, or a surface. The
 picture is projected through the rig, so each pixel takes the colour where
-it sits.
+it sits. With virtual projectors in the model, **Projectors** is a source
+too: each pixel takes the light that lands on it, added up where beams
+overlap, and stays dark outside every beam.
+
+To match a projector to the real one, open **Projector <name>** in the
+inspector and nudge it: **move** x, y and z (metres), **yaw** and **pitch**
+(degrees, about the projector itself), and **lens** (degrees added to its
+field of view). **Reset to the model** puts it back. A projector keeps
+drawing for the 3D view even while its window is hidden behind others.
 
 The rig's DMX goes out with a lighting output. On the output's card in
 **OUTPUT**, click **+ 3D rig**, set where it starts (**U** and **ch**), and

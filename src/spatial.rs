@@ -11,11 +11,14 @@
 //! Everything that touches the scene runs on the render thread, from the root
 //! plugin's `prepare` and `render`; the UI only edits `stage.spatial`.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    Mutex, OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
 
 use rustjay_lighting::{DmxFrame, FixtureProfile, PatchSpan, SegmentColor};
 use rustjay_spatial::{
-    SceneOptions, SpatialScene,
+    ProjectorAdjust, SceneOptions, SpatialScene,
     model::SpatialModel,
     probe::{FULL_CROP, ProbeOptions, display_bgra},
 };
@@ -58,6 +61,16 @@ pub struct FixtureRow {
     pub footprint: usize,
 }
 
+/// A STAGE projector's captured frame, as a virtual projector throws it.
+struct Picture {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    generation: u64,
+}
+
+/// Generations for captured frames: a new number for each new texture.
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
 /// The scene and what it was last told. Not saved: rebuilt from
 /// `stage.spatial` whenever a set loads.
 #[derive(Default)]
@@ -81,6 +94,14 @@ pub struct SpatialRuntime {
     pub fixtures: Vec<FixtureRow>,
     /// The loaded model's surfaces, by name, in file order.
     pub surfaces: Vec<String>,
+    /// The loaded model's virtual projectors, by name, in file order.
+    pub projectors: Vec<String>,
+    /// What each virtual projector throws: the newest frame of the STAGE
+    /// projector of its name, or `None` while there is none.
+    pictures: Vec<Option<Picture>>,
+    /// Engine projector windows kept capturing for a virtual projector.
+    capturing: Vec<usize>,
+    sampler: Option<wgpu::Sampler>,
     /// Whether the chosen source had a picture this frame.
     pub source_live: bool,
 }
@@ -251,6 +272,8 @@ fn load(rt: &mut SpatialRuntime, path: &str) {
     rt.scene = None;
     rt.fixtures.clear();
     rt.surfaces.clear();
+    rt.projectors.clear();
+    rt.pictures.clear();
     rt.camera = None;
     rt.preview = None;
     rt.patch = None;
@@ -279,6 +302,7 @@ fn load(rt: &mut SpatialRuntime, path: &str) {
     match SpatialModel::load(path).and_then(|model| SpatialScene::new(context, 0, Some(model), options)) {
         Ok(scene) => {
             rt.surfaces = scene.surfaces().map(str::to_owned).collect();
+            rt.projectors = scene.projectors().map(str::to_owned).collect();
             rt.scene = Some(Mutex::new(scene));
         }
         Err(e) => {
@@ -309,6 +333,55 @@ fn input(texture: &rustjay_render::Texture) -> rustjay_core::EffectInput<'_> {
     }
 }
 
+/// Keep each STAGE projector a virtual projector is named after capturing,
+/// pick up its newest frame, and let the rest stop. From the root plugin's
+/// `prepare`, which holds the projection subsystem.
+pub fn capture_projectors(
+    rt: &mut SpatialRuntime,
+    stage: &KovvbojStage,
+    sub: &mut rustjay_engine::ProjectionSubsystem,
+) {
+    // The engine has a window for each enabled STAGE projector, in order.
+    let windows: Vec<&str> = stage
+        .projectors
+        .iter()
+        .filter(|p| p.enabled)
+        .map(|p| p.name.as_str())
+        .collect();
+    let wanted: Vec<Option<usize>> = rt
+        .projectors
+        .iter()
+        .map(|name| windows.iter().position(|w| w == name))
+        .collect();
+    for index in std::mem::take(&mut rt.capturing) {
+        if !wanted.contains(&Some(index)) {
+            sub.set_projector_capture(index, false);
+        }
+    }
+    let mut old = std::mem::take(&mut rt.pictures);
+    old.resize_with(wanted.len(), || None);
+    rt.pictures = wanted
+        .iter()
+        .zip(old)
+        .map(|(index, old)| {
+            let index = (*index)?;
+            sub.set_projector_capture(index, true);
+            rt.capturing.push(index);
+            let texture = sub.projector_capture(index)?;
+            // The same texture keeps its view and generation; a new one (the
+            // window resized) is a new picture.
+            match old {
+                Some(old) if old.texture == *texture => Some(old),
+                _ => Some(Picture {
+                    texture: texture.clone(),
+                    view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                    generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
+                }),
+            }
+        })
+        .collect();
+}
+
 /// Feed the scene this frame's source and STAGE surfaces, and render its
 /// camera into the view. From the root plugin's `render`, after the mixer has
 /// drawn.
@@ -329,6 +402,9 @@ pub fn render(
         view,
         source_live,
         surfaces,
+        projectors,
+        pictures,
+        sampler,
         ..
     } = rt;
     let Some(scene) = scene.as_mut() else {
@@ -348,8 +424,43 @@ pub fn render(
             Some(s) => (surface_texture(s, mixer), s.uv_crop_rect),
             None => (None, FULL_CROP),
         },
+        // The probes take the projectors' light; nothing to bind for them.
+        SpatialSource::Projectors => (None, FULL_CROP),
     };
-    *source_live = source.is_some();
+    let use_projectors = config.source == SpatialSource::Projectors;
+    scene.use_projectors(use_projectors);
+    let sampler = sampler.get_or_insert_with(|| {
+        device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Virtual projector"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        })
+    });
+    for (name, picture) in projectors.iter().zip(pictures.iter()) {
+        let nudge = config.projectors.get(name).copied().unwrap_or_default();
+        scene.adjust_projector(
+            name,
+            ProjectorAdjust {
+                offset: nudge.offset,
+                yaw: nudge.yaw,
+                pitch: nudge.pitch,
+                fov: nudge.fov,
+            },
+        );
+        let input = picture.as_ref().map(|p| rustjay_core::EffectInput {
+            view: &p.view,
+            sampler,
+            generation: p.generation,
+            texture: Some(&p.texture),
+        });
+        scene.bind_projector(device, name, input);
+    }
+    *source_live = if use_projectors {
+        pictures.iter().any(Option::is_some)
+    } else {
+        source.is_some()
+    };
     scene.crop_input(crop);
     match source {
         // A texture's generation is unique across textures, so switching
