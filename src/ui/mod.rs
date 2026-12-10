@@ -7878,6 +7878,13 @@ mod egui_impl {
         let rig_free = state.spatial.is_loaded()
             && !state.stage.lighting_outputs.iter().any(|o| o.spatial.is_some());
         #[cfg(feature = "spatial")]
+        let profiles: Vec<(String, String)> = state
+            .stage
+            .fixture_profiles
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        #[cfg(feature = "spatial")]
         let next_free: Vec<u16> = state
             .stage
             .lighting_outputs
@@ -8048,6 +8055,22 @@ mod egui_impl {
                                     .changed();
                                 drop_rig = icon_button(ui, Icon::X, "Stop sending the 3D rig here").clicked();
                             });
+                            ui.horizontal(|ui| {
+                                let label = ui.label("profile");
+                                let selected = profiles
+                                    .iter()
+                                    .find(|(id, _)| *id == rig.profile)
+                                    .map_or("RGB", |(_, name)| name.as_str());
+                                egui::ComboBox::from_id_salt("rig_profile")
+                                    .selected_text(selected)
+                                    .show_ui(ui, |ui| {
+                                        for (id, name) in &profiles {
+                                            dirty |= ui.selectable_value(&mut rig.profile, id.clone(), name).changed();
+                                        }
+                                    })
+                                    .response
+                                    .labelled_by(label.id);
+                            });
                             let rows = &state.spatial.fixtures;
                             let last = rows.iter().map(|f| f.universe).max();
                             let text = match last {
@@ -8063,6 +8086,7 @@ mod egui_impl {
                             light.spatial = Some(crate::stage::SpatialPatch {
                                 start_universe: next_free[i],
                                 start_channel: 1,
+                                profile: "rgb".to_string(),
                             });
                             dirty = true;
                         }

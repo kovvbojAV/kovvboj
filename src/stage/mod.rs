@@ -471,13 +471,20 @@ impl OrbitCamera {
     }
 }
 
-/// Where a lighting device patches the 3D rig: its fixtures pack one after
-/// another from here, never split across universes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Where a lighting device patches the 3D rig, and how: its bars pack one
+/// after another from here, each pixel in `profile`'s channels.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SpatialPatch {
     pub start_universe: u16,
     /// 1–512.
     pub start_channel: u16,
+    /// A [`FixtureProfile`] id, as on a segment.
+    #[serde(default = "default_rig_profile")]
+    pub profile: String,
+}
+
+fn default_rig_profile() -> String {
+    "rgb".to_string()
 }
 
 /// The stage holds all surfaces, projector configs, and headless output configs.

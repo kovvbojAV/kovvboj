@@ -13,15 +13,16 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use rustjay_lighting::{DmxFrame, PatchSpan};
+use rustjay_lighting::{DmxFrame, FixtureProfile, PatchSpan, SegmentColor};
 use rustjay_spatial::{
     SceneOptions, SpatialScene,
     model::SpatialModel,
-    probe::{FULL_CROP, ProbeOptions},
+    probe::{FULL_CROP, ProbeOptions, display_bgra},
 };
 
 use crate::stage::{
-    KovvbojStage, KovvbojSurface, OrbitCamera, SpatialPatch, SpatialSource, SurfaceSource,
+    KovvbojStage, KovvbojSurface, OrbitCamera, OutputType, SpatialPatch, SpatialSource,
+    SurfaceSource,
 };
 
 /// Size of the STAGE 3D view.
@@ -53,8 +54,8 @@ pub struct FixtureRow {
     pub pixels: usize,
     pub universe: u16,
     pub channel: u16,
-    /// Its footprint: RGB per pixel, and a dimmer.
-    pub channels: usize,
+    /// Channels a pixel, from the patch's profile.
+    pub footprint: usize,
 }
 
 /// The scene and what it was last told. Not saved: rebuilt from
@@ -68,7 +69,8 @@ pub struct SpatialRuntime {
     /// What the scene was last told, so it is told again only on a change.
     camera: Option<OrbitCamera>,
     preview: Option<bool>,
-    patch: Option<SpatialPatch>,
+    /// The patch the fixture rows were laid out for, and its footprint.
+    patch: Option<(SpatialPatch, usize)>,
     view: Option<(wgpu::Texture, wgpu::TextureView)>,
     registered: bool,
     /// The 3D view's egui texture, once the host has registered it.
@@ -103,42 +105,84 @@ impl SpatialRuntime {
 
     /// The channels the rig takes at its current patch, for a lighting
     /// device's overlap check.
-    pub fn spans(&self, owner: &str) -> Vec<PatchSpan> {
+    pub fn spans(&self, owner: &str, output_type: &OutputType) -> Vec<PatchSpan> {
         self.fixtures
             .iter()
-            .map(|f| PatchSpan {
-                owner: owner.to_string(),
-                detail: format!("3D {}", f.name),
-                universe: f.universe,
-                start: f.channel,
-                end: f.channel + f.channels as u16 - 1,
+            .flat_map(|f| {
+                crate::stage::lighting_segment_spans(
+                    output_type,
+                    owner,
+                    format!("3D {}", f.name),
+                    f.universe,
+                    f.channel,
+                    f.footprint,
+                    f.pixels,
+                )
             })
             .collect()
     }
 
-    /// Write the rig's newest DMX over `frame`, a lighting device's: only its
-    /// fixtures' channels, so the device's segments keep theirs.
-    pub fn overlay(&self, frame: &mut DmxFrame) {
+    /// Write the rig's newest colours into `frame`, a lighting device's, at
+    /// its patch: each pixel through the device's gamma and the patch's
+    /// profile, as a segment's are. Only the rig's channels are touched.
+    pub fn write_dmx(&self, frame: &mut DmxFrame, profile: &FixtureProfile, gamma: f32) {
         let Some(scene) = &self.scene else {
             return;
         };
         let scene = scene.lock().unwrap_or_else(|e| e.into_inner());
-        crate::stage::overlay(frame, scene.probes().latest_frame(), &self.spans(""));
+        let colors = scene.probes().latest_colors();
+        // ponytail: the default trims; a rig colour editor (as segments have)
+        // when one is asked for.
+        let color = SegmentColor::default();
+        let mut first = 0;
+        for row in &self.fixtures {
+            // Nothing evaluated yet: no colours to send.
+            let Some(pixels) = colors.get(first..first + row.pixels) else {
+                return;
+            };
+            first += row.pixels;
+            let data: Vec<u8> = pixels
+                .iter()
+                .flat_map(|c| rustjay_lighting::color_pipeline(display_bgra(*c), gamma, &color, profile))
+                .collect();
+            rustjay_lighting::pack_fixtures(frame, row.footprint, &data, row.universe, row.channel);
+        }
     }
 }
 
-fn rows(scene: &SpatialScene) -> Vec<FixtureRow> {
-    scene
-        .probes()
-        .layout
-        .fixtures
-        .iter()
-        .map(|f| FixtureRow {
-            name: f.name.clone(),
-            pixels: f.probe_count,
-            universe: f.start_universe,
-            channel: f.start_channel,
-            channels: f.channel_count(),
+/// Patch the rig's bars from `start` (universe, channel), `footprint`
+/// channels a pixel, back to back. A bar that fits in a universe is never
+/// split; a longer one runs on into the next a whole pixel at a time, as
+/// `pack_fixtures` writes it.
+fn patch_rows(bars: &[(String, usize)], start: (u16, u16), footprint: usize) -> Vec<FixtureRow> {
+    let footprint = footprint.clamp(1, 512);
+    let mut universe = start.0;
+    // The next free channel, 1-based.
+    let mut next = start.1.clamp(1, 512) as usize;
+    bars.iter()
+        .map(|(name, pixels)| {
+            let total = pixels * footprint;
+            let fits_here = next + total - 1 <= 512;
+            let first_pixel_fits = next + footprint - 1 <= 512;
+            if !fits_here && (total <= 512 || !first_pixel_fits) {
+                universe = universe.wrapping_add(1);
+                next = 1;
+            }
+            let row = FixtureRow {
+                name: name.clone(),
+                pixels: *pixels,
+                universe,
+                channel: next as u16,
+                footprint,
+            };
+            for _ in 0..*pixels {
+                if next + footprint - 1 > 512 {
+                    universe = universe.wrapping_add(1);
+                    next = 1;
+                }
+                next += footprint;
+            }
+            row
         })
         .collect()
 }
@@ -170,14 +214,31 @@ pub fn prepare(
         rt.preview = Some(config.probe_preview);
     }
     // ponytail: the first device carrying the rig patches it; the OUTPUT card
-    // offers the rig only to one device at a time.
-    let patch = stage.lighting_outputs.iter().find_map(|o| o.spatial);
-    if let Some(p) = patch
-        && rt.patch != patch
-    {
-        scene.set_patch_start(p.start_universe, p.start_channel);
-        rt.fixtures = rows(scene);
-        rt.patch = patch;
+    // offers the rig only to one device at a time. With none, the rows show
+    // the default patch, marked "not sent" in the 3D layer.
+    let patch = stage
+        .lighting_outputs
+        .iter()
+        .find_map(|o| o.spatial.clone())
+        .unwrap_or_default();
+    let footprint = stage
+        .fixture_profiles
+        .iter()
+        .find(|p| p.id == patch.profile)
+        .or(stage.fixture_profiles.first())
+        .map_or(3, |p| p.footprint());
+    let wanted = (patch, footprint);
+    if rt.patch.as_ref() != Some(&wanted) {
+        let bars: Vec<(String, usize)> = scene
+            .probes()
+            .layout
+            .fixtures
+            .iter()
+            .map(|f| (f.name.clone(), f.probe_count))
+            .collect();
+        let start = (wanted.0.start_universe, wanted.0.start_channel);
+        rt.fixtures = patch_rows(&bars, start, footprint);
+        rt.patch = Some(wanted);
     }
     scene.update(device, queue, show_time_seconds);
 }
@@ -214,7 +275,6 @@ fn load(rt: &mut SpatialRuntime, path: &str) {
     };
     match SpatialModel::load(path).and_then(|model| SpatialScene::new(context, 0, Some(model), options)) {
         Ok(scene) => {
-            rt.fixtures = rows(&scene);
             rt.surfaces = scene.surfaces().map(str::to_owned).collect();
             rt.scene = Some(Mutex::new(scene));
         }
@@ -323,3 +383,25 @@ pub fn render(
 
 /// Aspect of the 3D view, for the canvas to fit it.
 pub const VIEW_ASPECT: f32 = VIEW[0] as f32 / VIEW[1] as f32;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bars pack back to back and never split while they fit in a universe;
+    /// a bar longer than a universe starts where its first pixel fits and
+    /// runs on a pixel at a time.
+    #[test]
+    fn patch_rows_pack_bars_whole_and_run_long_ones_on() {
+        let bar = |n| ("LED".to_string(), n);
+        let at = |rows: Vec<FixtureRow>| rows.iter().map(|r| (r.universe, r.channel)).collect::<Vec<_>>();
+        // Four 30-pixel RGBW bars (120 ch) fill universe 1; the fifth moves on.
+        let rgbw = at(patch_rows(&[bar(30), bar(30), bar(30), bar(30), bar(30)], (1, 1), 4));
+        assert_eq!(rgbw, [(1, 1), (1, 121), (1, 241), (1, 361), (2, 1)]);
+        // An RGB bar that will not fit in what is left starts the next one.
+        assert_eq!(at(patch_rows(&[bar(30)], (2, 500), 3)), [(3, 1)]);
+        // 170 RGBW pixels: 2 fit from ch 505, 128 fill U6, 40 end U7 at ch 160.
+        let long = at(patch_rows(&[bar(170), bar(1)], (5, 505), 4));
+        assert_eq!(long, [(5, 505), (7, 161)]);
+    }
+}

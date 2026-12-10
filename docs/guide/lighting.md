@@ -137,11 +137,13 @@ picture is projected through the rig, so each pixel takes the colour where
 it sits.
 
 The rig's DMX goes out with a lighting output. On the output's card in
-**OUTPUT**, click **+ 3D rig** and set where it starts (**U** and **ch**).
-The bars are patched one after another from there, in the order they're in
-the file, and a bar is never split across universes. Each bar takes three
-channels per pixel (RGB) and a dimmer channel at the end, held at full. The
-rig list in **STAGE → 3D** shows every bar's address.
+**OUTPUT**, click **+ 3D rig**, set where it starts (**U** and **ch**), and
+pick the bars' **profile** (RGB, GRB, RGBW, and the rest of the fixture
+profiles). Each pixel takes the profile's channels, through the output's
+gamma, as a segment's do. The bars are patched one after another from the
+start, in the order they're in the file. A bar that fits in a universe is
+never split; a longer one carries on into the next universe a whole pixel at
+a time. The rig list in **STAGE → 3D** shows every bar's address.
 
 The rig shares the output's stream with its segments, so they can share a
 universe on different channels. Only one output carries the rig.
