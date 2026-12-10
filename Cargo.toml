@@ -14,7 +14,7 @@ mixer = ["dep:rustjay-mixer"]
 webcam = ["rustjay-engine/webcam", "rustjay-io/webcam"]
 led = ["rustjay-io/led"]
 api = ["rustjay-engine/api", "dep:rustjay-api"]
-egui = ["rustjay-engine/egui", "dep:egui", "dep:rustjay-gui", "rustjay-gui/egui"]
+egui = ["rustjay-engine/egui", "dep:egui", "dep:rustjay-gui", "rustjay-gui/egui", "dep:usvg"]
 projection = ["rustjay-engine/projection", "dep:rustjay-projection", "rustjay-projection/surface-import"]
 ndi = ["rustjay-engine/ndi", "rustjay-io/ndi"]
 link = ["rustjay-engine/link"]
@@ -60,6 +60,10 @@ winit          = "0.30"
 # 0.3.2 or later: 0.3.1's read-ahead decoded frames nobody showed (hap-rs#4).
 hap-wgpu       = { version = "0.3.2", optional = true }
 sysinfo        = { version = "0.40", optional = true, default-features = false, features = ["system"] }
+# Parses the bundled Lucide icons into strokes (src/ui/icons.rs). Already in
+# the tree through rustjay-projection's SVG surface import; no default
+# features, as only paths are wanted.
+usvg           = { version = "0.50", optional = true, default-features = false }
 reqwest        = { version = "0.13", optional = true, default-features = false, features = ["json"] }
 rmcp           = { version = "3.12.1", optional = true, default-features = false, features = ["macros", "server", "transport-io"] }
 tokio          = { version = "1", optional = true, features = ["macros", "rt-multi-thread"] }

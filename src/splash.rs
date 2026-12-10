@@ -97,7 +97,7 @@ pub fn splash(ui: &mut egui::Ui, elapsed: f32, presentation: Presentation) -> bo
         });
         ui.add_space(10.0);
         ui.label(
-            egui::RichText::new("MIX  /  STAGE  /  MAP")
+            egui::RichText::new("MIX  /  STAGE  /  OUTPUT")
                 .monospace()
                 .strong()
                 .color(signal()),

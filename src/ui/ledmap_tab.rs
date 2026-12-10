@@ -218,7 +218,7 @@ impl AnyEguiTab for LedMapTab {
                 ui.end_row();
             });
             ui.add_space(8.0);
-            if ui.button("▶ Start calibration").clicked() {
+            if super::icons::icon_text_button(ui, super::icons::Icon::Play, "Start calibration", egui::Vec2::ZERO).clicked() {
                 self.start();
             }
         } else {
@@ -231,7 +231,7 @@ impl AnyEguiTab for LedMapTab {
             };
             ui.add(egui::ProgressBar::new(frac).text(label));
             ui.add_space(8.0);
-            if ui.button("⏹ Stop").clicked() {
+            if super::icons::icon_text_button(ui, super::icons::Icon::Stop, "Stop", egui::Vec2::ZERO).clicked() {
                 self.stop();
             }
             if done {

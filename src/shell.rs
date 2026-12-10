@@ -524,9 +524,7 @@ impl AnyEguiShell for KovvbojShell {
                 .exact_size(22.0)
                 .resizable(false)
                 .show(ui, |ui| {
-                    if ui
-                        .small_button("▶")
-                        .on_hover_text("Show the library")
+                    if crate::ui::icons::icon_button(ui, crate::ui::icons::Icon::ChevronRight, "Show the library")
                         .clicked()
                     {
                         self.show_library = true;
@@ -900,7 +898,7 @@ impl KovvbojShell {
                         ui.add_enabled(
                             false,
                             egui::Label::new(
-                                egui::RichText::new(workspace_label(&dir)).monospace().size(11.0),
+                                egui::RichText::new(workspace_label(&dir)).size(11.0),
                             ),
                         );
                         ui.separator();
@@ -1150,13 +1148,13 @@ impl KovvbojShell {
                         .map(|j| j.label())
                     {
                         ui.add_space(10.0);
-                        ui.label(egui::RichText::new(text).size(11.0).monospace().color(amber()));
+                        ui.label(egui::RichText::new(text).size(11.0).color(amber()));
                     }
 
                     if let Some(job) = busy.lock().ok().and_then(|b| b.clone()) {
                         ui.add_space(10.0);
                         ui.label(
-                            egui::RichText::new(job).size(11.0).monospace().color(amber()),
+                            egui::RichText::new(job).size(11.0).color(amber()),
                         );
                     }
 
@@ -1177,7 +1175,6 @@ impl KovvbojShell {
                         if ui
                             .button(
                                 egui::RichText::new("MIDI")
-                                    .monospace()
                                     .size(11.0)
                                     .color(if midi_map { amber() } else { ink_3() }),
                             )
@@ -1196,7 +1193,6 @@ impl KovvbojShell {
                         if ui
                             .button(
                                 egui::RichText::new("MOD")
-                                    .monospace()
                                     .size(11.0)
                                     .color(if mod_map { amber() } else { ink_3() }),
                             )
@@ -1213,7 +1209,6 @@ impl KovvbojShell {
                         if ui
                             .button(
                                 egui::RichText::new("OSC")
-                                    .monospace()
                                     .size(11.0)
                                     .color(if osc_map { amber() } else { ink_3() }),
                             )
@@ -1242,7 +1237,6 @@ impl KovvbojShell {
                                 .add(
                                     egui::Button::new(
                                         egui::RichText::new("BLACKOUT")
-                                            .monospace()
                                             .size(11.0)
                                             .strong()
                                             .color(egui::Color32::WHITE),
@@ -1259,7 +1253,6 @@ impl KovvbojShell {
                             .selectable_label(
                                 recording,
                                 egui::RichText::new("● REC")
-                                    .monospace()
                                     .size(11.0)
                                     .color(if recording { alert() } else { ink_3() }),
                             )
@@ -1387,9 +1380,7 @@ impl KovvbojShell {
                     } else {
                         "Hide the library and inspector"
                     };
-                    if ui
-                        .selectable_label(self.focus, "\u{26F6}")
-                        .on_hover_text(hint)
+                    if crate::ui::icons::icon_toggle(ui, crate::ui::icons::Icon::Maximize, hint, self.focus)
                         .clicked()
                     {
                         self.focus = !self.focus;
@@ -1584,13 +1575,19 @@ impl KovvbojShell {
             // The heading selects the deck: its level, blend and chain then
             // go in the inspector, and ➕ in the library adds an effect to it.
             if ui
-                .selectable_label(
-                    selected,
-                    egui::RichText::new(label)
-                        .strong()
-                        .monospace()
-                        .color(rustjay_gui::egui_theme::colors::ink_4()),
-                )
+                .selectable_label(selected, {
+                    // A chosen heading sits on the accent: leave its text to
+                    // the preset's chosen ink where it has one, or the grey
+                    // reads at under 2:1 on Noir's magenta.
+                    let text = egui::RichText::new(label).strong();
+                    let quiet = !selected
+                        || rustjay_gui::egui_theme::palette().chosen_ink.is_none();
+                    crate::ui::group_label(if quiet {
+                        text.color(rustjay_gui::egui_theme::colors::ink_4())
+                    } else {
+                        text
+                    })
+                })
                 .on_hover_text("Select the deck — edit it in the inspector, add effects from the library")
                 .clicked()
             {
@@ -1610,8 +1607,14 @@ impl KovvbojShell {
                 let entered =
                     entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && named;
                 let clicked = ui
-                    .add_enabled(named, egui::Button::new("💾").small())
-                    .on_hover_text("Save this deck to the library, layers and all")
+                    .add_enabled_ui(named, |ui| {
+                        crate::ui::icons::icon_button(
+                            ui,
+                            crate::ui::icons::Icon::Save,
+                            "Save this deck to the library, layers and all",
+                        )
+                    })
+                    .inner
                     .on_disabled_hover_text("Give the deck a name first")
                     .clicked();
                 if let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>() {
@@ -1707,11 +1710,11 @@ impl KovvbojShell {
         ];
         ui.scope_builder(egui::UiBuilder::new().max_rect(middle), |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("A").strong().monospace());
+                ui.label(egui::RichText::new("A").strong());
                 // B goes in first, right-to-left, so the fader takes exactly
                 // the span between the two letters.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new("B").strong().monospace());
+                    ui.label(egui::RichText::new("B").strong());
                     // `slider_width`, not `add_sized`: a Slider ignores the
                     // size it is handed, so this sat at the theme's 200pt.
                     ui.spacing_mut().slider_width = ui.available_width().max(40.0);
@@ -1796,7 +1799,7 @@ impl KovvbojShell {
                         .get_param_base(crate::TAKE_SECONDS)
                         .unwrap_or(1.0);
                     if ui
-                        .button(egui::RichText::new("TAKE").strong().monospace())
+                        .button(egui::RichText::new("TAKE").strong())
                         .on_hover_text("Crossfade to the other deck (⌘T)")
                         .clicked()
                         && let Ok(mut m) = state.mixer.lock()

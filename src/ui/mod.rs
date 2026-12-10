@@ -18,6 +18,8 @@ pub const MASTER_DIM: &str = "master_dim";
 // Not gated on `webcam`: a laser deck renders paths and streams them to a DAC,
 // which has nothing to do with a camera. Only the calibration wizard inside
 // wants one, and it carries its own `webcam` gate.
+#[cfg(feature = "egui")]
+pub mod icons;
 #[cfg(feature = "laser")]
 pub mod laser_tab;
 #[cfg(feature = "webcam")]
@@ -259,16 +261,14 @@ pub fn row_shows_thumb(name_w: f32, thumb_w: f32) -> bool {
 }
 
 /// The library's add-target buttons: `[A][B]` when a set has decks, a plain
-/// `➕` when it does not.
+/// plus when it does not, named `what` for screen readers.
 ///
 /// Returns the deck picked, or `Some(None)` for the deckless case — the outer
 /// `Option` is "was anything clicked at all".
 #[cfg(all(feature = "mixer", feature = "egui"))]
 pub fn deck_add_buttons(ui: &mut egui::Ui, decked: bool, what: &str) -> Option<Option<usize>> {
     if !decked {
-        return ui
-            .small_button("➕")
-            .on_hover_text(what)
+        return icons::icon_button(ui, icons::Icon::Plus, what)
             .clicked()
             .then_some(None);
     }
@@ -318,6 +318,41 @@ pub fn drag_edge_scroll_delta(pos: f32, min: f32, max: f32) -> f32 {
 /// the viewport's edge scrolls that area, so off-screen drop targets stay
 /// reachable. Raised inside the content so this scroll area is the one that
 /// consumes it (egui 0.37 has no public offset setter); the clip rect is the viewport.
+/// A group label as sikemux's DESIGN.md sets them: spaced capitals, small.
+///
+/// Only in the proportional presets; the HUD ones keep the label exactly as
+/// the call site styled it, their headings having a look of their own. The
+/// colour stays the caller's, so a chosen heading can still take the
+/// preset's ink on the accent.
+#[cfg(all(feature = "mixer", feature = "egui"))]
+pub fn group_label(text: egui::RichText) -> egui::RichText {
+    if rustjay_gui::egui_theme::palette().proportional {
+        text.size(10.5).extra_letter_spacing(1.2)
+    } else {
+        text
+    }
+}
+
+/// The hairline that follows a group label across the rest of its row, in the
+/// proportional presets; nothing in the HUD ones. Takes whatever width is left
+/// in the current row, so call it last, or last inside a right-to-left layout
+/// whose other contents sit at the far end.
+#[cfg(all(feature = "mixer", feature = "egui"))]
+pub fn group_rule(ui: &mut egui::Ui) {
+    if !rustjay_gui::egui_theme::palette().proportional {
+        return;
+    }
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    let rect = rect.shrink2(egui::vec2(6.0, 0.0));
+    if rect.width() > 0.0 {
+        ui.painter().hline(
+            rect.x_range(),
+            rect.center().y,
+            egui::Stroke::new(1.0, rustjay_gui::egui_theme::colors::hair_2()),
+        );
+    }
+}
+
 #[cfg(all(feature = "mixer", feature = "egui"))]
 pub fn drag_edge_scroll(ui: &egui::Ui, dragging: bool, vertical: bool) {
     let view = ui.clip_rect();
@@ -343,6 +378,7 @@ pub(crate) use egui_impl::draw_inspector;
 #[cfg(all(feature = "mixer", feature = "egui"))]
 mod egui_impl {
     use super::*;
+    use super::icons::{Icon, icon, icon_button, icon_text_button};
     use crate::KovvbojAppState;
     use rustjay_core::EngineState;
     use rustjay_engine::prelude::*;
@@ -557,7 +593,6 @@ mod egui_impl {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default(),
                 )
-                .monospace()
                 .size(10.0)
                 .color(rustjay_gui::egui_theme::colors::ink_3()),
             )
@@ -603,14 +638,16 @@ mod egui_impl {
         use crate::sources::TriggerMode as M;
         let playing = engine.get_param_base(playing_key).unwrap_or(1.0) > 0.5;
         let label = match (mode, playing) {
-            (M::Latch, true) => "⏸ PAUSE",
-            (M::Latch, false) => "▶ PLAY",
-            (M::Gate, _) => "▶ HOLD",
-            (M::OneShot, _) => "▶ FIRE",
+            (M::Latch, true) => (Icon::Pause, "PAUSE"),
+            (M::Latch, false) => (Icon::Play, "PLAY"),
+            (M::Gate, _) => (Icon::Play, "HOLD"),
+            (M::OneShot, _) => (Icon::Play, "FIRE"),
         };
-        let resp = ui.add_sized(
-            [ui.available_width(), 26.0],
-            egui::Button::new(egui::RichText::new(label).monospace()),
+        let resp = super::icons::icon_text_button(
+            ui,
+            label.0,
+            label.1,
+            egui::vec2(ui.available_width(), 26.0),
         );
         match mode {
             // Momentary: the press starts it, and the source decides what the
@@ -999,16 +1036,16 @@ mod egui_impl {
     }
 
     /// A one-glyph badge for a source kind, shared by the library and the strip.
-    fn source_icon(kind: crate::sources::SourceKind) -> &'static str {
+    fn source_icon(kind: crate::sources::SourceKind) -> Icon {
         use crate::sources::SourceKind as K;
         match kind {
-            K::Isf | K::SolidColor => "\u{1F3A8}",
-            K::Image => "\u{1F5BC}",
-            K::Video => "\u{1F3AC}",
-            K::Text => "\u{1F1F9}",
-            K::Camera => "\u{1F4F7}",
-            K::Syphon | K::Spout => "\u{1F5A5}",
-            _ => "\u{1F4E1}",
+            K::Isf | K::SolidColor => Icon::Palette,
+            K::Image => Icon::Image,
+            K::Video => Icon::Film,
+            K::Text => Icon::Type,
+            K::Camera => Icon::Camera,
+            K::Syphon | K::Spout => Icon::Monitor,
+            _ => Icon::Radio,
         }
     }
 
@@ -1041,13 +1078,16 @@ mod egui_impl {
         ui: &mut egui::Ui,
         id: egui::Id,
         label: &str,
+        lead: Option<(Icon, &str)>,
         selected: bool,
         enabled: Option<bool>,
     ) -> (egui::Response, bool) {
         use rustjay_gui::egui_theme::colors::*;
 
         let pad = egui::vec2(8.0, 4.0);
-        let font = egui::FontId::monospace(11.0);
+        // The words' family at chip size: monospace in the HUD presets,
+        // Figtree in the proportional ones.
+        let font = egui::FontId::new(11.0, egui::TextStyle::Body.resolve(ui.style()).family);
         let galley = ui.painter().layout_no_wrap(
             label.to_string(),
             font.clone(),
@@ -1059,16 +1099,24 @@ mod egui_impl {
         );
         // Room for the enable dot when the node can be bypassed.
         let dot_w = if enabled.is_some() { 12.0 } else { 0.0 };
+        // A leading icon, as tall as the text, and a gap before the words.
+        let icon_w = if lead.is_some() { galley.size().y + 4.0 } else { 0.0 };
         let size = egui::vec2(
-            galley.size().x + pad.x * 2.0 + dot_w,
+            galley.size().x + pad.x * 2.0 + dot_w + icon_w,
             galley.size().y + pad.y * 2.0,
         );
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
         // The label is painted as a galley, so without this the chip is an
         // unnamed rectangle to a screen reader — and unfindable from a test.
+        // A leading icon says what the chip is, and so does its name:
+        // "Source: Kick", not a second button called "Kick" beside the layer.
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
+            let name = match lead {
+                Some((_, meaning)) => format!("{meaning}: {label}"),
+                None => label.to_string(),
+            };
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name)
         });
         let p = ui.painter();
 
@@ -1079,10 +1127,11 @@ mod egui_impl {
         } else {
             surface()
         };
-        p.rect_filled(rect, 0.0, bg);
+        let corner = rustjay_gui::egui_theme::palette().radius;
+        p.rect_filled(rect, corner, bg);
         p.rect_stroke(
             rect,
-            0.0,
+            corner,
             egui::Stroke::new(1.0, if selected { amber() } else { hair_2() }),
             egui::StrokeKind::Inside,
         );
@@ -1100,6 +1149,17 @@ mod egui_impl {
             {
                 toggled = true;
             }
+        }
+
+        if let Some((icon, _)) = lead {
+            let side = galley.size().y;
+            let glyph = egui::Rect::from_min_size(
+                egui::pos2(text_x, rect.center().y - side / 2.0),
+                egui::vec2(side, side),
+            );
+            let ink = if enabled == Some(false) { ink_4() } else { ink_2() };
+            super::icons::paint(p, glyph, icon, ink);
+            text_x += icon_w;
         }
 
         p.galley(
@@ -1252,7 +1312,7 @@ mod egui_impl {
                 egui::DragAndDrop::set_payload(ui.ctx(), payload);
                 let layer = egui::LayerId::new(egui::Order::Tooltip, id);
                 let ir = ui.scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
-                    chip(ui, id, label, selected, Some(slot.enabled))
+                    chip(ui, id, label, None, selected, Some(slot.enabled))
                 });
                 if let Some(pos) = ui.ctx().pointer_interact_pos() {
                     let delta = pos - ir.response.rect.center();
@@ -1263,7 +1323,7 @@ mod egui_impl {
                 }
                 ir.inner
             } else {
-                chip(ui, id, label, selected, Some(slot.enabled))
+                chip(ui, id, label, None, selected, Some(slot.enabled))
             };
 
             if toggled {
@@ -1276,9 +1336,7 @@ mod egui_impl {
             } else if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            if ui
-                .small_button("✖")
-                .on_hover_text("Remove effect")
+            if icon_button(ui, Icon::X, "Remove effect")
                 .clicked()
             {
                 out.remove = Some(i);
@@ -1287,7 +1345,7 @@ mod egui_impl {
                 out.drops.push((i + 1, (*p).clone()));
             }
         }
-        if ui.small_button("+").on_hover_text("Add FX…").clicked() {
+        if icon_button(ui, Icon::Plus, "Add FX…").clicked() {
             spawn_effect_picker(picker, ui.ctx(), chain_ref.effect_target());
         }
         out
@@ -1595,7 +1653,7 @@ mod egui_impl {
             // through on its way out. Per-layer opacity and blend live on the
             // layer rows — repeating them here was the old channel model.
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("MASTER").strong().monospace());
+                ui.label(super::group_label(egui::RichText::new("MASTER").strong()));
                 ui.add_space(8.0);
                 param_slider(ui, engine, super::MASTER_DIM, "Dim", 0.0, 1.0);
             });
@@ -1611,7 +1669,10 @@ mod egui_impl {
                 let entered =
                     entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && named;
                 let clicked = ui
-                    .add_enabled(named, egui::Button::new("💾 Save chain").small())
+                    .add_enabled_ui(named, |ui| {
+                        icon_text_button(ui, Icon::Save, "Save chain", egui::Vec2::ZERO)
+                    })
+                    .inner
                     .on_hover_text("Keep this master chain, with its settings, to reuse later")
                     .on_disabled_hover_text("Give the chain a name first")
                     .clicked();
@@ -1840,8 +1901,7 @@ mod egui_impl {
                         .add(
                             egui::TextEdit::singleline(&mut draft)
                                 .id(id)
-                                .desired_width(f32::INFINITY)
-                                .font(egui::TextStyle::Monospace),
+                                .desired_width(f32::INFINITY),
                         )
                         .on_hover_text("Layer name");
                     ui.data_mut(|d| d.insert_temp(id, draft.clone()));
@@ -1852,7 +1912,7 @@ mod egui_impl {
                 })
             }
             _ => {
-                ui.label(egui::RichText::new(&heading).strong().monospace());
+                ui.label(egui::RichText::new(&heading).strong());
                 None
             }
         };
@@ -1877,7 +1937,7 @@ mod egui_impl {
             state.params_dirty_request = true;
         }
         #[cfg(not(feature = "mixer"))]
-        ui.label(egui::RichText::new(&heading).strong().monospace());
+        ui.label(egui::RichText::new(&heading).strong());
         ui.separator();
 
         // Save the whole layer — source, chain, mix settings and every
@@ -1896,7 +1956,7 @@ mod egui_impl {
             if let Some(name) = name {
                 ui.horizontal(|ui| {
                     if ui
-                        .button("💾 Save to library")
+                        .add(egui::Button::new("Save to library"))
                         .on_hover_text("Keep this layer, chain and all, to reuse later")
                         .clicked()
                     {
@@ -2005,7 +2065,6 @@ mod egui_impl {
             }
             ui.label(
                 egui::RichText::new(format!("{kind:?}"))
-                    .monospace()
                     .color(rustjay_gui::egui_theme::colors::ink_3()),
             );
             if kind == crate::sources::SourceKind::Video
@@ -2098,7 +2157,7 @@ mod egui_impl {
 
     /// What the inspector shows when nothing is selected.
     fn master_summary(ui: &mut egui::Ui, engine: &mut EngineState) {
-        ui.label(egui::RichText::new("MASTER").strong().monospace());
+        ui.label(super::group_label(egui::RichText::new("MASTER").strong()));
         ui.separator();
         param_slider(ui, engine, super::MASTER_DIM, "Dimmer", 0.0, 1.0);
         ui.add_space(6.0);
@@ -2147,10 +2206,12 @@ mod egui_impl {
             .response
             .on_hover_text("Drag to move the whole group");
             let collapsed = mixer.groups[gi].collapsed;
-            if ui
-                .small_button(if collapsed { "▶" } else { "▼" })
-                .on_hover_text("Collapse the group")
-                .clicked()
+            let (chevron, label) = if collapsed {
+                (Icon::ChevronRight, "Expand the group")
+            } else {
+                (Icon::ChevronDown, "Collapse the group")
+            };
+            if icon_button(ui, chevron, label).clicked()
             {
                 mixer.groups[gi].collapsed = !collapsed;
             }
@@ -2162,16 +2223,12 @@ mod egui_impl {
             // crowd the name, never widen the row. The name goes in last, into
             // exactly the gap they leave, and truncates to fit it.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("✖")
-                    .on_hover_text("Ungroup — the layers stay")
+                if icon_button(ui, Icon::X, "Ungroup — the layers stay")
                     .clicked()
                 {
                     acts.ungroup = Some(uuid.clone());
                 }
-                if ui
-                    .small_button("💾")
-                    .on_hover_text("Save this group to the library, layers and all")
+                if icon_button(ui, Icon::Save, "Save this group to the library, layers and all")
                     .clicked()
                 {
                     acts.save = Some(uuid.clone());
@@ -2182,7 +2239,7 @@ mod egui_impl {
                         .add(
                             egui::Button::selectable(
                                 selected,
-                                egui::RichText::new(format!("⛶ {name}")).strong().monospace(),
+                                egui::RichText::new(format!("⛶ {name}")).strong(),
                             )
                             .truncate(),
                         )
@@ -2413,7 +2470,6 @@ mod egui_impl {
                         ui.add_space(6.0);
                         ui.label(
                             egui::RichText::new("NOT ON A DECK — ignores the crossfader")
-                                .monospace()
                                 .size(10.0)
                                 .color(rustjay_gui::egui_theme::colors::ink_3()),
                         );
@@ -2674,13 +2730,11 @@ mod egui_impl {
                                                 // half-window deck column needs the width.
                                                 ui.spacing_mut().button_padding = egui::vec2(4.0, 1.0);
                                                 if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            egui::RichText::new("✖").size(9.0),
-                                                        )
-                                                        .min_size(egui::vec2(14.0, 14.0)),
-                                                    )
-                                                    .on_hover_text("Remove layer")
+                                                    .scope(|ui| {
+                                                        ui.spacing_mut().interact_size.y = 14.0;
+                                                        icon_button(ui, Icon::X, "Remove layer")
+                                                    })
+                                                    .inner
                                                     .clicked()
                                                 {
                                                     removals.push(crate::PendingRemoval {
@@ -2814,15 +2868,17 @@ mod egui_impl {
                                             // so where its source would be: the file
                                             // is what is missing, not the layer.
                                             let missing = state.missing_layers.contains(uuid);
-                                            let label = format!(
-                                                "{} {}",
-                                                if missing { "⚠" } else { source_icon(kind) },
-                                                mixer.channels[idx].name
-                                            );
+                                            let label = mixer.channels[idx].name.clone();
+                                            let mark = if missing {
+                                                Icon::Alert
+                                            } else {
+                                                source_icon(kind)
+                                            };
                                             let (mut resp, _) = chip(
                                                 ui,
                                                 ui.scope_id().with(("srcchip", uuid)),
                                                 &label,
+                                                Some((mark, "Source")),
                                                 source_selected,
                                                 None,
                                             );
@@ -3222,7 +3278,7 @@ mod egui_impl {
                     )
                     .has_focus()
                     && ui.input(|i| i.key_pressed(egui::Key::Escape));
-                if ui.small_button("✖").on_hover_text("Clear search").clicked() || clear {
+                if icon_button(ui, Icon::X, "Clear search").clicked() || clear {
                     self.search.clear();
                 }
             });
@@ -3375,14 +3431,18 @@ mod egui_impl {
                                     if is_effect {
                                         let enabled =
                                             selected_layer.is_some() || selected_group.is_some();
+                                        let label = if selected_group.is_some() {
+                                            "Add to the selected group's chain"
+                                        } else {
+                                            "Add to the selected layer"
+                                        };
                                         let btn = ui
-                                            .add_enabled(enabled, egui::Button::new("➕").small());
-                                        let btn = if enabled {
-                                            btn.on_hover_text(if selected_group.is_some() {
-                                                "Add to the selected group's chain"
-                                            } else {
-                                                "Add to the selected layer"
+                                            .add_enabled_ui(enabled, |ui| {
+                                                icon_button(ui, Icon::Plus, label)
                                             })
+                                            .inner;
+                                        let btn = if enabled {
+                                            btn
                                         } else {
                                             btn.on_disabled_hover_text(
                                                 "Select a layer or group first",
@@ -3459,8 +3519,7 @@ mod egui_impl {
                                     // a working one and only revealed itself by
                                     // rendering nothing once loaded.
                                     let previs = entry.path.as_ref().and_then(|p| bands.get(p));
-                                    let text =
-                                        format!("{} {}", source_icon(entry.kind), entry.name);
+                                    let text = entry.name.clone();
                                     let size = egui::vec2(
                                         ui.available_width(),
                                         ui.spacing().interact_size.y,
@@ -3492,6 +3551,7 @@ mod egui_impl {
                                                 previs,
                                                 Some((crate::previs::Band::Broken, _, _))
                                             );
+                                            icon(ui, source_icon(entry.kind));
                                             let text = if broken {
                                                 egui::RichText::new(text).strikethrough().weak()
                                             } else {
@@ -3550,12 +3610,11 @@ mod egui_impl {
                             let arrow = if open { "▼" } else { "▶" };
                             if ui
                                 .add(
-                                    egui::Button::new(
+                                    egui::Button::new(super::group_label(
                                         egui::RichText::new(format!("{arrow} {text}"))
-                                            .monospace()
                                             .size(10.0)
                                             .color(rustjay_gui::egui_theme::colors::ink_3()),
-                                    )
+                                    ))
                                     .small()
                                     .frame(false),
                                 )
@@ -3569,10 +3628,10 @@ mod egui_impl {
                                 |ui| {
                                     ui.label(
                                         egui::RichText::new(hint)
-                                            .monospace()
                                             .size(9.0)
                                             .color(rustjay_gui::egui_theme::colors::ink_4()),
                                     );
+                                    super::group_rule(ui);
                                 },
                             );
                         });
@@ -3619,9 +3678,7 @@ mod egui_impl {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .small_button("✖")
-                                            .on_hover_text("Delete this saved layer")
+                                        if icon_button(ui, Icon::X, "Delete this saved layer")
                                             .clicked()
                                         {
                                             queue_layer_delete = Some(saved.name.clone());
@@ -3641,11 +3698,7 @@ mod egui_impl {
                                         // The source's own icon, so a saved
                                         // layer reads like the rest of the
                                         // library rather than a foreign glyph.
-                                        let text = format!(
-                                            "{} {}",
-                                            source_icon(saved.layer.source.kind),
-                                            saved.name
-                                        );
+                                        let text = saved.name.as_str();
                                         let size = egui::vec2(
                                             ui.available_width(),
                                             ui.spacing().interact_size.y,
@@ -3654,6 +3707,7 @@ mod egui_impl {
                                             size,
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
+                                                icon(ui, source_icon(saved.layer.source.kind));
                                                 ui.add(egui::Label::new(text).truncate())
                                                     .on_hover_text(format!(
                                                         "{} · {} effect{}",
@@ -3727,9 +3781,7 @@ mod egui_impl {
                                         ) {
                                             queue_group_recall = Some(((*g).clone(), deck));
                                         }
-                                        if ui
-                                            .small_button("✖")
-                                            .on_hover_text("Delete this saved group")
+                                        if icon_button(ui, Icon::X, "Delete this saved group")
                                             .clicked()
                                         {
                                             queue_group_delete = Some(g.name.clone());
@@ -3789,19 +3841,17 @@ mod egui_impl {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .small_button("✖")
-                                            .on_hover_text("Delete this saved chain")
+                                        if icon_button(ui, Icon::X, "Delete this saved chain")
                                             .clicked()
                                         {
                                             queue_chain_delete = Some(chain.name.clone());
                                         }
-                                        if ui
-                                            .small_button("➕")
-                                            .on_hover_text(
-                                                "Load into the master chain, replacing it",
-                                            )
-                                            .clicked()
+                                        if icon_button(
+                                            ui,
+                                            Icon::Plus,
+                                            "Load into the master chain, replacing it",
+                                        )
+                                        .clicked()
                                         {
                                             queue_chain_recall = Some((*chain).clone());
                                         }
@@ -3814,8 +3864,9 @@ mod egui_impl {
                                             size,
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
+                                                icon(ui, Icon::Link);
                                                 ui.add(
-                                                    egui::Label::new(format!("⛓ {}", chain.name))
+                                                    egui::Label::new(chain.name.as_str())
                                                         .truncate(),
                                                 )
                                                 .on_hover_text(format!(
@@ -4065,9 +4116,7 @@ mod egui_impl {
                 let mut remove: Option<usize> = None;
                 for (i, dir) in state.library_folders.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        if ui
-                            .small_button("✖")
-                            .on_hover_text("Stop scanning this folder")
+                        if icon_button(ui, Icon::X, "Stop scanning this folder")
                             .clicked()
                         {
                             remove = Some(i);
@@ -4078,7 +4127,8 @@ mod egui_impl {
                             .file_name()
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_else(|| dir.display().to_string());
-                        ui.add(egui::Label::new(format!("🗀 {label}")).truncate())
+                        icon(ui, Icon::Folder);
+                        ui.add(egui::Label::new(label.as_str()).truncate())
                             .on_hover_text(dir.display().to_string());
                     });
                 }
@@ -4546,7 +4596,7 @@ mod egui_impl {
                                 {
                                     state.stage.selected_surface_index = i;
                                 }
-                                if ui.small_button("✖").clicked() {
+                                if icon_button(ui, Icon::X, "Delete this surface").clicked() {
                                     to_remove = Some(i);
                                 }
                             });
@@ -6154,7 +6204,7 @@ mod egui_impl {
                                     if ui.text_edit_singleline(&mut seg.name).changed() {
                                         light_dirty = true;
                                     }
-                                    if ui.small_button("✖").clicked() {
+                                    if icon_button(ui, Icon::X, "Delete this segment").clicked() {
                                         remove_segment = Some(si);
                                     }
                                 });
@@ -6553,11 +6603,11 @@ mod egui_impl {
         // Overlap warnings
         if !state.lighting_overlap_warnings.is_empty() {
             ui.group(|ui| {
-                ui.label(
-                    egui::RichText::new("⚠ Patch overlaps")
-                        .color(ui.visuals().error_fg_color)
-                        .strong(),
-                );
+                ui.horizontal(|ui| {
+                    let error = ui.visuals().error_fg_color;
+                    super::icons::icon_colored(ui, Icon::Alert, error);
+                    ui.label(egui::RichText::new("Patch overlaps").color(error).strong());
+                });
                 for o in &state.lighting_overlap_warnings {
                     ui.label(format!(
                         "U{} ch{}–{}: {} / {}",
@@ -6600,7 +6650,7 @@ mod egui_impl {
                                 profile_dirty = true;
                             }
                             ui.label(format!("{}ch", profile.channels.len()));
-                            if ui.small_button("✖").clicked() {
+                            if icon_button(ui, Icon::X, "Delete this profile").clicked() {
                                 remove_profile = Some(i);
                             }
                         });
@@ -7445,7 +7495,7 @@ mod egui_impl {
         hud_frame(ui, false, 8.0, |ui| {
             ui.vertical(|ui| {
                 ui.set_width(CARD_W);
-                ui.label(egui::RichText::new(kind).monospace().size(10.0).weak());
+                ui.label(super::group_label(egui::RichText::new(kind).size(10.0).weak()));
                 body(ui)
             })
             .inner
@@ -7476,7 +7526,7 @@ mod egui_impl {
                 .changed();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if deletable {
-                    delete = ui.button("🗑").on_hover_text("Delete this output").clicked();
+                    delete = icon_button(ui, Icon::Trash, "Delete this output").clicked();
                 }
                 status_pill(ui, label, pill).on_hover_text(match label {
                     "OFF" => "Turned off",
@@ -7492,6 +7542,34 @@ mod egui_impl {
     /// A card's footprint: content, inner margin and stroke.
     #[cfg(any(feature = "projection", feature = "laser"))]
     const CARD_OUTER: f32 = CARD_W + 2.0 * 8.0 + 2.0;
+
+    /// An OUTPUT section's heading. The HUD presets keep their amber tick and
+    /// dashed rule; the proportional ones get sikemux's group label and
+    /// hairline, the count at the far end.
+    #[cfg(any(feature = "projection", feature = "laser"))]
+    fn section_header(ui: &mut egui::Ui, title: &str, counter: Option<&str>) {
+        if !rustjay_gui::egui_theme::palette().proportional {
+            return hud_section_header(ui, title, counter);
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                super::group_label(egui::RichText::new(title.to_uppercase()))
+                    .color(rustjay_gui::egui_theme::colors::ink_3()),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(c) = counter {
+                    ui.label(
+                        egui::RichText::new(c)
+                            .size(10.0)
+                            .color(rustjay_gui::egui_theme::colors::ink_4()),
+                    );
+                }
+                super::group_rule(ui);
+            });
+        });
+        ui.add_space(6.0);
+    }
 
     /// Cards left to right, wrapping, tops aligned.
     ///
@@ -7554,7 +7632,7 @@ mod egui_impl {
         use crate::stage::OutputType;
         let led = if state.stage.led_surface.is_some() { " · LED" } else { "" };
         let counter = format!("{} OUT{led}", state.stage.lighting_outputs.len());
-        hud_section_header(ui, "Lighting", Some(&counter));
+        section_header(ui, "Lighting", Some(&counter));
 
         let mut remove: Option<usize> = None;
         let mut add = false;
@@ -7738,7 +7816,7 @@ mod egui_impl {
     /// The material, its preview and the scan region stay in STAGE → Lasers.
     #[cfg(feature = "laser")]
     fn laser_section(ui: &mut egui::Ui, state: &mut KovvbojAppState) {
-        hud_section_header(ui, "Laser", None);
+        section_header(ui, "Laser", None);
         let (label, pill) = state.laser.status();
         let mut flow = CardFlow::new(ui);
         flow.item(ui, CARD_OUTER, |ui| {
@@ -7785,9 +7863,13 @@ mod egui_impl {
     /// armed here and nowhere else — a set that reloads does not start rolling.
     #[cfg(feature = "projection")]
     fn rec_button(ui: &mut egui::Ui, recording: &mut bool) {
-        let label = if *recording { "⏹ STOP" } else { "⏺ REC" };
-        if ui
-            .button(egui::RichText::new(label).monospace())
+        let resp = if *recording {
+            icon_text_button(ui, Icon::Stop, "STOP", egui::Vec2::ZERO)
+        } else {
+            // The same dot as the top bar's REC.
+            ui.button("● REC")
+        };
+        if resp
             .on_hover_text(if *recording {
                 "Stop recording"
             } else {
@@ -7819,7 +7901,7 @@ mod egui_impl {
             state.stage.projectors.len(),
             state.stage.headless_outputs.len()
         );
-        hud_section_header(ui, "Video", Some(&counter));
+        section_header(ui, "Video", Some(&counter));
 
         let mut remove_proj: Option<usize> = None;
         let mut remove_hl: Option<usize> = None;
@@ -8222,13 +8304,13 @@ mod egui_impl {
 
             // Playback controls
             ui.horizontal(|ui| {
-                if ui.button("▶ Play").clicked() {
+                if icon_text_button(ui, Icon::Play, "Play", egui::Vec2::ZERO).clicked() {
                     seq.play();
                 }
-                if ui.button("⏸ Pause").clicked() {
+                if icon_text_button(ui, Icon::Pause, "Pause", egui::Vec2::ZERO).clicked() {
                     seq.pause();
                 }
-                if ui.button("⏹ Stop").clicked() {
+                if icon_text_button(ui, Icon::Stop, "Stop", egui::Vec2::ZERO).clicked() {
                     seq.stop();
                 }
                 ui.checkbox(&mut seq.looping, "Loop");
@@ -8271,7 +8353,7 @@ mod egui_impl {
                             "  "
                         };
                         ui.label(format!("{}{}", marker, label));
-                        if ui.small_button("✖").clicked() {
+                        if icon_button(ui, Icon::X, "Remove this step").clicked() {
                             remove_idx = Some(i);
                         }
                     });
@@ -8480,7 +8562,7 @@ mod egui_impl {
                 .with_size([200.0, 60.0])
                 .build_ui(move |ui| {
                     let id = ui.scope_id().with("test-chip");
-                    let (resp, _) = chip(ui, id, "Kaleido", false, Some(true));
+                    let (resp, _) = chip(ui, id, "Kaleido", None, false, Some(true));
                     if resp.clicked() {
                         seen.store(true, Ordering::SeqCst);
                     }
