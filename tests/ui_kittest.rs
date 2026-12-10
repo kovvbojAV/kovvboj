@@ -456,10 +456,10 @@ fn output_cards_wrap_inside_a_narrow_column() {
         "Fullscreen is inside the column: {:?}",
         fullscreen.rect()
     );
-    let bins: Vec<egui::Rect> = harness.get_all_by_label("🗑").map(|n| n.rect()).collect();
-    assert_eq!(bins.len(), 2, "one 🗑 per projector and headless card");
+    let bins: Vec<egui::Rect> = harness.get_all_by_label("Delete this output").map(|n| n.rect()).collect();
+    assert_eq!(bins.len(), 2, "one delete per projector and headless card");
     for r in &bins {
-        assert!(r.max.x <= W && r.min.x >= 0.0, "🗑 is inside the column: {r:?}");
+        assert!(r.max.x <= W && r.min.x >= 0.0, "delete is inside the column: {r:?}");
     }
     assert!(
         bins[1].min.y > bins[0].max.y,
@@ -549,9 +549,10 @@ fn plus_on_a_generator_row_queues_a_layer() {
         "nothing queued before the click"
     );
 
-    let plus: Vec<_> = harness.get_all_by_label("➕").collect();
-    assert!(!plus.is_empty(), "no ➕ button drawn for the generator row");
-    plus.last().expect("a ➕ button").click();
+    // The plus is an icon now; its accessible name is what it does.
+    let plus: Vec<_> = harness.get_all_by_label("New layer").collect();
+    assert!(!plus.is_empty(), "no New layer button drawn for the generator row");
+    plus.last().expect("a New layer button").click();
     harness.run();
 
     let queued = probe.borrow();

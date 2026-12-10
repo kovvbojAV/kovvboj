@@ -524,9 +524,7 @@ impl AnyEguiShell for KovvbojShell {
                 .exact_size(22.0)
                 .resizable(false)
                 .show(ui, |ui| {
-                    if ui
-                        .small_button("▶")
-                        .on_hover_text("Show the library")
+                    if crate::ui::icons::icon_button(ui, crate::ui::icons::Icon::ChevronRight, "Show the library")
                         .clicked()
                     {
                         self.show_library = true;
@@ -1382,9 +1380,7 @@ impl KovvbojShell {
                     } else {
                         "Hide the library and inspector"
                     };
-                    if ui
-                        .selectable_label(self.focus, "\u{26F6}")
-                        .on_hover_text(hint)
+                    if crate::ui::icons::icon_toggle(ui, crate::ui::icons::Icon::Maximize, hint, self.focus)
                         .clicked()
                     {
                         self.focus = !self.focus;
@@ -1611,8 +1607,14 @@ impl KovvbojShell {
                 let entered =
                     entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && named;
                 let clicked = ui
-                    .add_enabled(named, egui::Button::new("💾").small())
-                    .on_hover_text("Save this deck to the library, layers and all")
+                    .add_enabled_ui(named, |ui| {
+                        crate::ui::icons::icon_button(
+                            ui,
+                            crate::ui::icons::Icon::Save,
+                            "Save this deck to the library, layers and all",
+                        )
+                    })
+                    .inner
                     .on_disabled_hover_text("Give the deck a name first")
                     .clicked();
                 if let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>() {

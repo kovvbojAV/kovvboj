@@ -18,6 +18,8 @@ pub const MASTER_DIM: &str = "master_dim";
 // Not gated on `webcam`: a laser deck renders paths and streams them to a DAC,
 // which has nothing to do with a camera. Only the calibration wizard inside
 // wants one, and it carries its own `webcam` gate.
+#[cfg(feature = "egui")]
+pub mod icons;
 #[cfg(feature = "laser")]
 pub mod laser_tab;
 #[cfg(feature = "webcam")]
@@ -259,16 +261,14 @@ pub fn row_shows_thumb(name_w: f32, thumb_w: f32) -> bool {
 }
 
 /// The library's add-target buttons: `[A][B]` when a set has decks, a plain
-/// `➕` when it does not.
+/// plus when it does not, named `what` for screen readers.
 ///
 /// Returns the deck picked, or `Some(None)` for the deckless case — the outer
 /// `Option` is "was anything clicked at all".
 #[cfg(all(feature = "mixer", feature = "egui"))]
 pub fn deck_add_buttons(ui: &mut egui::Ui, decked: bool, what: &str) -> Option<Option<usize>> {
     if !decked {
-        return ui
-            .small_button("➕")
-            .on_hover_text(what)
+        return icons::icon_button(ui, icons::Icon::Plus, what)
             .clicked()
             .then_some(None);
     }
@@ -378,6 +378,7 @@ pub(crate) use egui_impl::draw_inspector;
 #[cfg(all(feature = "mixer", feature = "egui"))]
 mod egui_impl {
     use super::*;
+    use super::icons::{Icon, icon, icon_button};
     use crate::KovvbojAppState;
     use rustjay_core::EngineState;
     use rustjay_engine::prelude::*;
@@ -1312,9 +1313,7 @@ mod egui_impl {
             } else if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            if ui
-                .small_button("✖")
-                .on_hover_text("Remove effect")
+            if icon_button(ui, Icon::X, "Remove effect")
                 .clicked()
             {
                 out.remove = Some(i);
@@ -2181,10 +2180,12 @@ mod egui_impl {
             .response
             .on_hover_text("Drag to move the whole group");
             let collapsed = mixer.groups[gi].collapsed;
-            if ui
-                .small_button(if collapsed { "▶" } else { "▼" })
-                .on_hover_text("Collapse the group")
-                .clicked()
+            let (chevron, label) = if collapsed {
+                (Icon::ChevronRight, "Expand the group")
+            } else {
+                (Icon::ChevronDown, "Collapse the group")
+            };
+            if icon_button(ui, chevron, label).clicked()
             {
                 mixer.groups[gi].collapsed = !collapsed;
             }
@@ -2196,16 +2197,12 @@ mod egui_impl {
             // crowd the name, never widen the row. The name goes in last, into
             // exactly the gap they leave, and truncates to fit it.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("✖")
-                    .on_hover_text("Ungroup — the layers stay")
+                if icon_button(ui, Icon::X, "Ungroup — the layers stay")
                     .clicked()
                 {
                     acts.ungroup = Some(uuid.clone());
                 }
-                if ui
-                    .small_button("💾")
-                    .on_hover_text("Save this group to the library, layers and all")
+                if icon_button(ui, Icon::Save, "Save this group to the library, layers and all")
                     .clicked()
                 {
                     acts.save = Some(uuid.clone());
@@ -2707,13 +2704,11 @@ mod egui_impl {
                                                 // half-window deck column needs the width.
                                                 ui.spacing_mut().button_padding = egui::vec2(4.0, 1.0);
                                                 if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            egui::RichText::new("✖").size(9.0),
-                                                        )
-                                                        .min_size(egui::vec2(14.0, 14.0)),
-                                                    )
-                                                    .on_hover_text("Remove layer")
+                                                    .scope(|ui| {
+                                                        ui.spacing_mut().interact_size.y = 14.0;
+                                                        icon_button(ui, Icon::X, "Remove layer")
+                                                    })
+                                                    .inner
                                                     .clicked()
                                                 {
                                                     removals.push(crate::PendingRemoval {
@@ -3255,7 +3250,7 @@ mod egui_impl {
                     )
                     .has_focus()
                     && ui.input(|i| i.key_pressed(egui::Key::Escape));
-                if ui.small_button("✖").on_hover_text("Clear search").clicked() || clear {
+                if icon_button(ui, Icon::X, "Clear search").clicked() || clear {
                     self.search.clear();
                 }
             });
@@ -3408,14 +3403,18 @@ mod egui_impl {
                                     if is_effect {
                                         let enabled =
                                             selected_layer.is_some() || selected_group.is_some();
+                                        let label = if selected_group.is_some() {
+                                            "Add to the selected group's chain"
+                                        } else {
+                                            "Add to the selected layer"
+                                        };
                                         let btn = ui
-                                            .add_enabled(enabled, egui::Button::new("➕").small());
-                                        let btn = if enabled {
-                                            btn.on_hover_text(if selected_group.is_some() {
-                                                "Add to the selected group's chain"
-                                            } else {
-                                                "Add to the selected layer"
+                                            .add_enabled_ui(enabled, |ui| {
+                                                icon_button(ui, Icon::Plus, label)
                                             })
+                                            .inner;
+                                        let btn = if enabled {
+                                            btn
                                         } else {
                                             btn.on_disabled_hover_text(
                                                 "Select a layer or group first",
@@ -3651,9 +3650,7 @@ mod egui_impl {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .small_button("✖")
-                                            .on_hover_text("Delete this saved layer")
+                                        if icon_button(ui, Icon::X, "Delete this saved layer")
                                             .clicked()
                                         {
                                             queue_layer_delete = Some(saved.name.clone());
@@ -3759,9 +3756,7 @@ mod egui_impl {
                                         ) {
                                             queue_group_recall = Some(((*g).clone(), deck));
                                         }
-                                        if ui
-                                            .small_button("✖")
-                                            .on_hover_text("Delete this saved group")
+                                        if icon_button(ui, Icon::X, "Delete this saved group")
                                             .clicked()
                                         {
                                             queue_group_delete = Some(g.name.clone());
@@ -3821,19 +3816,17 @@ mod egui_impl {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .small_button("✖")
-                                            .on_hover_text("Delete this saved chain")
+                                        if icon_button(ui, Icon::X, "Delete this saved chain")
                                             .clicked()
                                         {
                                             queue_chain_delete = Some(chain.name.clone());
                                         }
-                                        if ui
-                                            .small_button("➕")
-                                            .on_hover_text(
-                                                "Load into the master chain, replacing it",
-                                            )
-                                            .clicked()
+                                        if icon_button(
+                                            ui,
+                                            Icon::Plus,
+                                            "Load into the master chain, replacing it",
+                                        )
+                                        .clicked()
                                         {
                                             queue_chain_recall = Some((*chain).clone());
                                         }
@@ -3846,8 +3839,9 @@ mod egui_impl {
                                             size,
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
+                                                icon(ui, Icon::Link);
                                                 ui.add(
-                                                    egui::Label::new(format!("⛓ {}", chain.name))
+                                                    egui::Label::new(chain.name.as_str())
                                                         .truncate(),
                                                 )
                                                 .on_hover_text(format!(
@@ -4097,9 +4091,7 @@ mod egui_impl {
                 let mut remove: Option<usize> = None;
                 for (i, dir) in state.library_folders.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        if ui
-                            .small_button("✖")
-                            .on_hover_text("Stop scanning this folder")
+                        if icon_button(ui, Icon::X, "Stop scanning this folder")
                             .clicked()
                         {
                             remove = Some(i);
@@ -4110,7 +4102,8 @@ mod egui_impl {
                             .file_name()
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_else(|| dir.display().to_string());
-                        ui.add(egui::Label::new(format!("🗀 {label}")).truncate())
+                        icon(ui, Icon::Folder);
+                        ui.add(egui::Label::new(label.as_str()).truncate())
                             .on_hover_text(dir.display().to_string());
                     });
                 }
@@ -4578,7 +4571,7 @@ mod egui_impl {
                                 {
                                     state.stage.selected_surface_index = i;
                                 }
-                                if ui.small_button("✖").clicked() {
+                                if icon_button(ui, Icon::X, "Delete this surface").clicked() {
                                     to_remove = Some(i);
                                 }
                             });
@@ -6186,7 +6179,7 @@ mod egui_impl {
                                     if ui.text_edit_singleline(&mut seg.name).changed() {
                                         light_dirty = true;
                                     }
-                                    if ui.small_button("✖").clicked() {
+                                    if icon_button(ui, Icon::X, "Delete this segment").clicked() {
                                         remove_segment = Some(si);
                                     }
                                 });
@@ -6585,11 +6578,11 @@ mod egui_impl {
         // Overlap warnings
         if !state.lighting_overlap_warnings.is_empty() {
             ui.group(|ui| {
-                ui.label(
-                    egui::RichText::new("⚠ Patch overlaps")
-                        .color(ui.visuals().error_fg_color)
-                        .strong(),
-                );
+                ui.horizontal(|ui| {
+                    let error = ui.visuals().error_fg_color;
+                    super::icons::icon_colored(ui, Icon::Alert, error);
+                    ui.label(egui::RichText::new("Patch overlaps").color(error).strong());
+                });
                 for o in &state.lighting_overlap_warnings {
                     ui.label(format!(
                         "U{} ch{}–{}: {} / {}",
@@ -6632,7 +6625,7 @@ mod egui_impl {
                                 profile_dirty = true;
                             }
                             ui.label(format!("{}ch", profile.channels.len()));
-                            if ui.small_button("✖").clicked() {
+                            if icon_button(ui, Icon::X, "Delete this profile").clicked() {
                                 remove_profile = Some(i);
                             }
                         });
@@ -7508,7 +7501,7 @@ mod egui_impl {
                 .changed();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if deletable {
-                    delete = ui.button("🗑").on_hover_text("Delete this output").clicked();
+                    delete = icon_button(ui, Icon::Trash, "Delete this output").clicked();
                 }
                 status_pill(ui, label, pill).on_hover_text(match label {
                     "OFF" => "Turned off",
@@ -8331,7 +8324,7 @@ mod egui_impl {
                             "  "
                         };
                         ui.label(format!("{}{}", marker, label));
-                        if ui.small_button("✖").clicked() {
+                        if icon_button(ui, Icon::X, "Remove this step").clicked() {
                             remove_idx = Some(i);
                         }
                     });
