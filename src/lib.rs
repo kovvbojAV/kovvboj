@@ -4280,6 +4280,11 @@ impl EffectPlugin for KovvbojRootPlugin {
                 if let Some(sub) = any_guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>() {
                     let fps = engine.target_fps as f32;
 
+                    // The 3D layer's virtual projectors throw what the STAGE
+                    // projectors of their names show.
+                    #[cfg(feature = "spatial")]
+                    crate::spatial::capture_projectors(&mut state.spatial, &state.stage, sub);
+
                     // Level-triggered: each frame, reconcile every enabled
                     // projector's active sinks against its selected output_type
                     // (mutually exclusive). Collect labels of what is live for the

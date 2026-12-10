@@ -16,7 +16,7 @@ all you need.
 
 ## OUTPUT mode
 
-![OUTPUT mode with one projector and one headless output.](img/outputs.png)
+![OUTPUT mode: a projector and a headless output under VIDEO, and under LIGHTING an Art-Net output carrying the LED map and the 3D rig as well as its segment.](img/outputs.png)
 
 Switch the centre column to **OUTPUT**. Every output is a card, grouped
 under **VIDEO**, **LIGHTING**, and **LASER**. A card's top row has its on/off
@@ -70,7 +70,7 @@ screen. **+ Headless** adds one. Each card has its own on/off tick,
 
 ## STAGE mode: surfaces
 
-![STAGE mode: the Main surface filling the canvas with the live master output.](img/stage.png)
+![STAGE mode: the Main surface filling the canvas with the live master output, with an LED surface's placement drawn over it.](img/stage.png)
 
 Switch the centre column to **STAGE**. The **SURFACES** tab lists your
 surfaces and shows the canvas. **LIGHTING** places LED fixtures on the same

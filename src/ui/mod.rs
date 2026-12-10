@@ -6090,6 +6090,26 @@ mod egui_impl {
                         }
                     }
                 }
+                for name in &state.spatial.projectors {
+                    let text = egui::RichText::new(format!("Projector {name}")).size(11.0);
+                    let stage_projector = state.stage.projectors.iter().find(|p| &p.name == name);
+                    match stage_projector {
+                        Some(p) if p.enabled => {
+                            ui.label(text).on_hover_text(format!(
+                                "Throws what the STAGE projector {name} shows; nudge it in the inspector"
+                            ));
+                        }
+                        Some(_) => {
+                            ui.label(text.weak())
+                                .on_hover_text(format!("Dark: the STAGE projector {name} is off"));
+                        }
+                        None => {
+                            ui.label(text.weak()).on_hover_text(format!(
+                                "Dark: no STAGE projector is called {name}"
+                            ));
+                        }
+                    }
+                }
                 let rows = &state.spatial.fixtures;
                 if !rows.is_empty() {
                     let pixels: usize = rows.iter().map(|r| r.pixels).sum();
@@ -6199,7 +6219,9 @@ mod egui_impl {
                 .find(|(id, _)| id == uuid)
                 .map(|(_, n)| format!("Surface {n}"))
                 .unwrap_or_else(|| "a surface that is gone".to_string()),
+            SpatialSource::Projectors => "Projectors".to_string(),
         };
+        let has_projectors = !state.spatial.projectors.is_empty();
         let config = &mut state.stage.spatial;
         let mut dirty = false;
         ui.horizontal(|ui| {
@@ -6214,7 +6236,8 @@ mod egui_impl {
                     ]
                     .into_iter()
                     .chain(layers.iter().map(|(uuid, _)| SpatialSource::Layer(uuid.clone())))
-                    .chain(surfaces.iter().map(|(uuid, _)| SpatialSource::Surface(uuid.clone())));
+                    .chain(surfaces.iter().map(|(uuid, _)| SpatialSource::Surface(uuid.clone())))
+                    .chain(has_projectors.then_some(SpatialSource::Projectors));
                     for choice in choices {
                         let text = name(&choice);
                         if ui.selectable_label(config.source == choice, text).clicked() {
@@ -6246,6 +6269,37 @@ mod egui_impl {
             ui.separator();
             ui.label(egui::RichText::new(format!("Colour · sent by {}", output.name)).strong());
             dirty |= color_editor(ui, &mut patch.color, egui::IdSalt::new("rig_color"));
+        }
+        // Each virtual projector's nudge from where the model put it.
+        for name in &state.spatial.projectors {
+            ui.separator();
+            let nudge = state.stage.spatial.projectors.entry(name.clone()).or_default();
+            egui::CollapsingHeader::new(format!("Projector {name}"))
+                .id_salt(("projector_nudge", name))
+                .show(ui, |ui| {
+                    egui::Grid::new(("nudge", name)).num_columns(2).show(ui, |ui| {
+                        let [x, y, z] = &mut nudge.offset;
+                        for (label, value, speed, suffix) in [
+                            ("move x", x, 0.01, " m"),
+                            ("move y", y, 0.01, " m"),
+                            ("move z", z, 0.01, " m"),
+                            ("yaw", &mut nudge.yaw, 0.1, "°"),
+                            ("pitch", &mut nudge.pitch, 0.1, "°"),
+                            ("lens", &mut nudge.fov, 0.1, "°"),
+                        ] {
+                            let label = ui.label(label);
+                            dirty |= ui
+                                .add(egui::DragValue::new(value).speed(speed).suffix(suffix))
+                                .labelled_by(label.id)
+                                .changed();
+                            ui.end_row();
+                        }
+                    });
+                    if ui.button("Reset to the model").clicked() {
+                        *nudge = Default::default();
+                        dirty = true;
+                    }
+                });
         }
         if dirty {
             state.save_workspace();
@@ -6425,13 +6479,7 @@ mod egui_impl {
             ui.label("Map file");
             ui.text_edit_singleline(&mut led.path);
             if ui.button("Load").clicked() {
-                match rustjay_ledmap::LedMap::load(&led.path) {
-                    Ok(map) => {
-                        led.points = map.leds.iter().map(|l| [l.u, l.v]).collect();
-                        log::info!("[LED] loaded {} LEDs from {}", led.points.len(), led.path);
-                    }
-                    Err(e) => log::error!("[LED] load failed: {e}"),
-                }
+                led.load_points();
             }
             ui.label(format!("{} LEDs loaded", led.points.len()));
             ui.label(

@@ -127,7 +127,7 @@ its settings.
 7. **Save.** Press **⌘S**. Next time you launch, KOVVBOJ opens this workspace
    as you left it.
 
-![STAGE mode: a single surface named Main showing the master output across the whole canvas.](img/stage.png)
+![STAGE mode: a single surface named Main showing the master output across the whole canvas, with an LED surface's placement drawn over it.](img/stage.png)
 
 Every set starts with a single surface called **Main**, which shows the master
 on the whole canvas, as in the STAGE view above. That's enough for one
