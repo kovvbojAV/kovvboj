@@ -426,10 +426,11 @@ pub struct KovvbojAppState {
     #[cfg(feature = "projection")]
     pub lighting_last_frames:
         std::collections::HashMap<rustjay_projection::SamplerId, rustjay_lighting::DmxFrame>,
-    /// Latest DMX patch overlap warnings, computed each frame for the UI.
+    /// Latest DMX patch warnings, computed each frame for the UI (see
+    /// [`crate::stage::patch_warnings`]).
     #[serde(skip)]
     #[cfg(feature = "projection")]
-    pub lighting_overlap_warnings: Vec<rustjay_lighting::Overlap>,
+    pub lighting_overlap_warnings: Vec<String>,
     /// One view per channel a lighting segment samples, keyed by channel uuid
     /// and tagged with the texture generation it was made from. A pixel
     /// sampler compares tile sources by `Arc` pointer, so the same view has
@@ -4106,7 +4107,7 @@ impl EffectPlugin for KovvbojRootPlugin {
         #[cfg(feature = "spatial")]
         crate::spatial::prepare(
             &mut state.spatial,
-            &state.stage.spatial,
+            &state.stage,
             device,
             queue,
             engine.show_time_seconds,
@@ -4445,7 +4446,7 @@ impl EffectPlugin for KovvbojRootPlugin {
 
                         let profiles = state.stage.fixture_profiles.clone();
                         let mut active_ids = HashSet::new();
-                        let mut overlap_spans = Vec::new();
+                        let mut patches = Vec::new();
 
                         // Lock the mixer once to resolve channel-sourced segments
                         // to their channel textures (released at block end).
@@ -4454,20 +4455,17 @@ impl EffectPlugin for KovvbojRootPlugin {
 
                         for lo in state.stage.lighting_outputs.iter_mut() {
                             // Collect patch spans for overlap detection.
-                            for seg in lo.segments.iter().filter(|s| s.enabled) {
-                                let profile = profiles.iter().find(|p| p.id == seg.profile);
-                                let footprint = profile.map(|p| p.channels.len()).unwrap_or(3);
-                                let count = (seg.grid[0] as usize) * (seg.grid[1] as usize);
-                                overlap_spans.extend(crate::stage::lighting_segment_spans(
-                                    &lo.output_type,
-                                    lo.name.clone(),
-                                    seg.name.clone(),
-                                    seg.start_universe,
-                                    seg.start_channel,
-                                    footprint,
-                                    count,
-                                ));
+                            let mut overlap_spans = Vec::new();
+                            #[cfg(feature = "spatial")]
+                            if lo.spatial.is_some() {
+                                overlap_spans.extend(state.spatial.spans(&lo.name));
                             }
+                            overlap_spans.extend(crate::stage::device_segment_spans(lo, &profiles));
+                            patches.push((
+                                lo.name.clone(),
+                                crate::stage::lighting_destination(lo),
+                                overlap_spans,
+                            ));
 
                             let want = lo.enabled
                                 && matches!(lo.output_type, OutputType::Sacn | OutputType::ArtNet);
@@ -4565,7 +4563,14 @@ impl EffectPlugin for KovvbojRootPlugin {
                             }
 
                             if let Some((px, layout)) = sub.pixel_sampler_atlas(sampler_id) {
-                                let frame = build_dmx_frame(lo, &profiles, px, layout);
+                                #[allow(unused_mut)]
+                                let mut frame = build_dmx_frame(lo, &profiles, px, layout);
+                                // The rig shares this device's stream: its
+                                // channels go over the segments' frame.
+                                #[cfg(feature = "spatial")]
+                                if lo.spatial.is_some() {
+                                    state.spatial.overlay(&mut frame);
+                                }
                                 state.lighting_last_frames.insert(sampler_id, frame.clone());
                                 if let Some(sender) = state.lighting_senders.get(&sampler_id) {
                                     sender.submit(frame);
@@ -4591,8 +4596,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                         sub.remove_stale_pixel_samplers(&active_ids);
 
                         // Compute overlap warnings for the UI.
-                        state.lighting_overlap_warnings =
-                            rustjay_lighting::find_overlaps(&overlap_spans);
+                        state.lighting_overlap_warnings = crate::stage::patch_warnings(&patches);
                     }
 
                     // Publish active output sinks (projectors + headless) for the
@@ -4844,7 +4848,7 @@ impl EffectPlugin for KovvbojRootPlugin {
             #[cfg(feature = "spatial")]
             crate::spatial::render(
                 &mut app_state.spatial,
-                &app_state.stage.spatial,
+                &app_state.stage,
                 &mixer,
                 ctx.device,
                 ctx.encoder,

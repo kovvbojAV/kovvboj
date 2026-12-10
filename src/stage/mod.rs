@@ -403,7 +403,6 @@ pub struct SpatialConfig {
     /// What the rig samples, projected through 3D space.
     pub source: SpatialSource,
     pub camera: OrbitCamera,
-    pub output: SpatialOutput,
     /// Mark each pixel in the colour it is sending.
     pub probe_preview: bool,
 }
@@ -414,7 +413,6 @@ impl Default for SpatialConfig {
             model_path: String::new(),
             source: SpatialSource::Master,
             camera: OrbitCamera::default(),
-            output: SpatialOutput::default(),
             probe_preview: true,
         }
     }
@@ -430,6 +428,8 @@ pub enum SpatialSource {
     Deck(usize),
     /// One layer, by uuid.
     Layer(String),
+    /// What a STAGE surface shows, by uuid: its source, cropped to it.
+    Surface(String),
 }
 
 /// The 3D view's camera, orbiting `target`: yaw about Y and pitch above the
@@ -468,26 +468,13 @@ impl OrbitCamera {
     }
 }
 
-/// Where a 3D rig's DMX goes. Off until switched on: nothing reaches a
-/// network by default.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SpatialOutput {
-    pub enabled: bool,
-    /// `ArtNet` or `Sacn`.
-    pub output_type: OutputType,
-    /// An IPv4 address; blank sends Art-Net broadcast or sACN multicast.
-    pub dest_ip: String,
-}
-
-impl Default for SpatialOutput {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            output_type: OutputType::ArtNet,
-            dest_ip: String::new(),
-        }
-    }
+/// Where a lighting device patches the 3D rig: its fixtures pack one after
+/// another from here, never split across universes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpatialPatch {
+    pub start_universe: u16,
+    /// 1–512.
+    pub start_channel: u16,
 }
 
 /// The stage holds all surfaces, projector configs, and headless output configs.
@@ -1029,6 +1016,10 @@ pub struct LightingOutput {
     /// Use [`LightingOutput::segments`] instead.
     #[serde(default, rename = "segment")]
     pub legacy_segment: Option<LightingSegment>,
+    /// The 3D rig, when this device sends it: merged with the segments into
+    /// one stream, so they can share universes.
+    #[serde(default)]
+    pub spatial: Option<SpatialPatch>,
     /// Runtime sampler id for this output. Not serialized; rebuilt by reconcile.
     #[cfg(feature = "projection")]
     #[serde(skip)]
@@ -1059,6 +1050,7 @@ impl Default for LightingOutput {
             gamma: default_gamma(),
             segments: vec![LightingSegment::default()],
             legacy_segment: None,
+            spatial: None,
             #[cfg(feature = "projection")]
             sampler_id: None,
         }
@@ -1219,6 +1211,74 @@ pub fn lighting_segment_spans(
         }
     }
     spans
+}
+
+/// The channels a lighting device's enabled segments take.
+pub fn device_segment_spans(
+    output: &LightingOutput,
+    profiles: &[FixtureProfile],
+) -> Vec<rustjay_lighting::PatchSpan> {
+    output
+        .segments
+        .iter()
+        .filter(|s| s.enabled)
+        .flat_map(|seg| {
+            let profile = profiles.iter().find(|p| p.id == seg.profile);
+            lighting_segment_spans(
+                &output.output_type,
+                output.name.clone(),
+                seg.name.clone(),
+                seg.start_universe,
+                seg.start_channel,
+                profile.map(|p| p.channels.len()).unwrap_or(3),
+                seg.grid[0] as usize * seg.grid[1] as usize,
+            )
+        })
+        .collect()
+}
+
+/// Where a lighting device sends, as far as two devices can collide: its
+/// protocol, and its unicast address (blank, or anything that is not an
+/// address, sends to the protocol's broadcast or multicast).
+pub fn lighting_destination(output: &LightingOutput) -> (OutputType, String) {
+    let ip = output.transport.dest_ip.trim();
+    let ip = if ip.parse::<std::net::Ipv4Addr>().is_ok() { ip } else { "" };
+    (output.output_type.clone(), ip.to_string())
+}
+
+/// Patch problems across the lighting devices, worded for the OUTPUT tab.
+/// `devices` are (name, destination, patched spans). Inside a device, two
+/// things on one channel. Between devices sending to the same destination,
+/// any shared universe: each sends the whole universe, so they flicker.
+// ponytail: a broadcast and a unicast to a node on the same network collide
+// too, and so may Art-Net and sACN on one node; add when that bites.
+pub fn patch_warnings(
+    devices: &[(String, (OutputType, String), Vec<rustjay_lighting::PatchSpan>)],
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for (name, _, spans) in devices {
+        for o in rustjay_lighting::find_overlaps(spans) {
+            warnings.push(format!(
+                "{name}: U{} ch{}–{} is patched to both {} and {}",
+                o.universe, o.start, o.end, o.a.detail, o.b.detail
+            ));
+        }
+    }
+    for (i, (a, to, a_spans)) in devices.iter().enumerate() {
+        for (b, _, b_spans) in devices[i + 1..].iter().filter(|(_, other, _)| other == to) {
+            let shared: std::collections::BTreeSet<u16> = a_spans
+                .iter()
+                .map(|s| s.universe)
+                .filter(|u| b_spans.iter().any(|s| s.universe == *u))
+                .collect();
+            for u in shared {
+                warnings.push(format!(
+                    "U{u}: {a} and {b} both send it to the same place, so it will flicker"
+                ));
+            }
+        }
+    }
+    warnings
 }
 
 /// Re-export lighting vocabulary that is serde-compatible and shared with
@@ -1951,6 +2011,33 @@ impl rustjay_projection::ProjectionStage for DeckPopoutStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Inside a device, a shared channel is flagged; between devices, a shared
+    /// universe is flagged only when they send to the same place.
+    #[test]
+    fn patch_warnings_flag_shared_channels_and_shared_universes() {
+        let span = |detail: &str, universe, start, end| rustjay_lighting::PatchSpan {
+            owner: String::new(),
+            detail: detail.into(),
+            universe,
+            start,
+            end,
+        };
+        let broadcast = (OutputType::ArtNet, String::new());
+        let node = (OutputType::ArtNet, "10.0.0.7".to_string());
+        let warnings = patch_warnings(&[
+            ("A".into(), broadcast.clone(), vec![span("Truss", 1, 1, 90), span("3D LED_00", 1, 80, 170)]),
+            ("B".into(), broadcast, vec![span("Floor", 1, 300, 400)]),
+            ("C".into(), node, vec![span("Wall", 1, 1, 90)]),
+        ]);
+        assert_eq!(
+            warnings,
+            [
+                "A: U1 ch80–90 is patched to both Truss and 3D LED_00",
+                "U1: A and B both send it to the same place, so it will flicker",
+            ]
+        );
+    }
 
     /// A circle is round in pixels, not in normalized space. On a 16:9 canvas
     /// its bounding box must therefore be square in pixels — the version that

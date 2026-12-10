@@ -4291,7 +4291,7 @@ mod egui_impl {
                         }
                         StageLayer::Spatial => {
                             ui.label(egui::RichText::new("3D").heading()).on_hover_text(
-                                "What the rig samples. Its DMX goes out from OUTPUT's 3D card.",
+                                "What the rig samples. Its DMX goes out with the OUTPUT lighting device that carries it.",
                             );
                         }
                     }
@@ -6057,7 +6057,10 @@ mod egui_impl {
                         .hint_text("rig.gltf")
                         .desired_width(f32::INFINITY),
                 )
-                .on_hover_text("A glTF whose LED_* nodes are the fixtures");
+                .on_hover_text(
+                    "A glTF whose LED_* nodes are the fixtures, and whose SURFACE_<name> \
+                     meshes show the STAGE surface called <name>",
+                );
                 ui.horizontal(|ui| {
                     if ui.button("Browse…").clicked()
                         && let Some(picked) = rfd::FileDialog::new()
@@ -6074,11 +6077,29 @@ mod egui_impl {
                 if let Some(error) = &state.spatial.error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
+                for name in &state.spatial.surfaces {
+                    let text = egui::RichText::new(format!("Surface {name}")).size(11.0);
+                    match state.stage.surfaces.iter().find(|s| &s.name == name) {
+                        Some(s) => {
+                            ui.label(text).on_hover_text(format!("Shows {}", s.source.label()));
+                        }
+                        None => {
+                            ui.label(text.weak()).on_hover_text(format!(
+                                "Blank: no STAGE surface is called {name}"
+                            ));
+                        }
+                    }
+                }
                 let rows = &state.spatial.fixtures;
                 if !rows.is_empty() {
                     let pixels: usize = rows.iter().map(|r| r.pixels).sum();
+                    let sender = state.stage.lighting_outputs.iter().find(|o| o.spatial.is_some());
+                    let sent = match sender {
+                        Some(o) => format!("sent by {}", o.name),
+                        None => "not sent · add it to a lighting output in OUTPUT".to_string(),
+                    };
                     ui.label(
-                        egui::RichText::new(format!("{} fixtures · {pixels} pixels", rows.len()))
+                        egui::RichText::new(format!("{} fixtures · {pixels} pixels · {sent}", rows.len()))
                             .size(11.0)
                             .weak(),
                     );
@@ -6158,6 +6179,12 @@ mod egui_impl {
             .try_lock()
             .map(|m| m.channels.iter().map(|c| (c.uuid.clone(), c.name.clone())).collect())
             .unwrap_or_default();
+        let surfaces: Vec<(String, String)> = state
+            .stage
+            .surfaces
+            .iter()
+            .map(|s| (s.uuid.clone(), s.name.clone()))
+            .collect();
         let name = |source: &SpatialSource| match source {
             SpatialSource::Master => "Master".to_string(),
             SpatialSource::Deck(0) => "Deck A".to_string(),
@@ -6167,6 +6194,11 @@ mod egui_impl {
                 .find(|(id, _)| id == uuid)
                 .map(|(_, n)| n.clone())
                 .unwrap_or_else(|| "a layer that is gone".to_string()),
+            SpatialSource::Surface(uuid) => surfaces
+                .iter()
+                .find(|(id, _)| id == uuid)
+                .map(|(_, n)| format!("Surface {n}"))
+                .unwrap_or_else(|| "a surface that is gone".to_string()),
         };
         let config = &mut state.stage.spatial;
         let mut dirty = false;
@@ -6181,7 +6213,8 @@ mod egui_impl {
                         SpatialSource::Deck(1),
                     ]
                     .into_iter()
-                    .chain(layers.iter().map(|(uuid, _)| SpatialSource::Layer(uuid.clone())));
+                    .chain(layers.iter().map(|(uuid, _)| SpatialSource::Layer(uuid.clone())))
+                    .chain(surfaces.iter().map(|(uuid, _)| SpatialSource::Surface(uuid.clone())));
                     for choice in choices {
                         let text = name(&choice);
                         if ui.selectable_label(config.source == choice, text).clicked() {
@@ -6200,7 +6233,8 @@ mod egui_impl {
         ui.label(
             egui::RichText::new(
                 "The source is projected through the rig: each pixel takes the colour \
-                 of the picture where it sits. DMX goes out from OUTPUT's 3D card.",
+                 of the picture where it sits. Its DMX goes out with the OUTPUT \
+                 lighting device that carries it, patched there.",
             )
             .size(11.0)
             .weak(),
@@ -6812,11 +6846,8 @@ mod egui_impl {
                     super::icons::icon_colored(ui, Icon::Alert, error);
                     ui.label(egui::RichText::new("Patch overlaps").color(error).strong());
                 });
-                for o in &state.lighting_overlap_warnings {
-                    ui.label(format!(
-                        "U{} ch{}–{}: {} / {}",
-                        o.universe, o.start, o.end, o.a.owner, o.b.owner
-                    ));
+                for warning in &state.lighting_overlap_warnings {
+                    ui.label(warning);
                 }
             });
         }
@@ -7841,6 +7872,24 @@ mod egui_impl {
         let mut remove: Option<usize> = None;
         let mut add = false;
         let mut dirty = false;
+        // The 3D rig goes out with one device's stream, so only a device
+        // already carrying it, or any while none does, offers it.
+        #[cfg(feature = "spatial")]
+        let rig_free = state.spatial.is_loaded()
+            && !state.stage.lighting_outputs.iter().any(|o| o.spatial.is_some());
+        #[cfg(feature = "spatial")]
+        let next_free: Vec<u16> = state
+            .stage
+            .lighting_outputs
+            .iter()
+            .map(|o| {
+                crate::stage::device_segment_spans(o, &state.stage.fixture_profiles)
+                    .iter()
+                    .map(|s| s.universe + 1)
+                    .max()
+                    .unwrap_or(u16::from(o.output_type == OutputType::Sacn))
+            })
+            .collect();
         let mut flow = CardFlow::new(ui);
         for (i, light) in state.stage.lighting_outputs.iter_mut().enumerate() {
             let running = light
@@ -7876,6 +7925,11 @@ mod egui_impl {
                                     OutputType::Sacn => segment.start_universe.max(1),
                                     _ => segment.start_universe,
                                 };
+                            }
+                            if let Some(rig) = &mut light.spatial
+                                && light.output_type == OutputType::Sacn
+                            {
+                                rig.start_universe = rig.start_universe.max(1);
                             }
                             dirty = true;
                         }
@@ -7936,6 +7990,48 @@ mod egui_impl {
                         .size(11.0)
                         .weak(),
                     );
+                    #[cfg(feature = "spatial")]
+                    {
+                        let mut drop_rig = false;
+                        if let Some(rig) = &mut light.spatial {
+                            let lowest = u16::from(light.output_type == OutputType::Sacn);
+                            ui.horizontal(|ui| {
+                                ui.label("3D rig from");
+                                let label = ui.label("U");
+                                dirty |= ui
+                                    .add(egui::DragValue::new(&mut rig.start_universe).range(lowest..=32767))
+                                    .labelled_by(label.id)
+                                    .changed();
+                                let label = ui.label("ch");
+                                dirty |= ui
+                                    .add(egui::DragValue::new(&mut rig.start_channel).range(1..=512))
+                                    .labelled_by(label.id)
+                                    .changed();
+                                drop_rig = icon_button(ui, Icon::X, "Stop sending the 3D rig here").clicked();
+                            });
+                            let rows = &state.spatial.fixtures;
+                            let last = rows.iter().map(|f| f.universe).max();
+                            let text = match last {
+                                Some(last) => format!(
+                                    "{} fixtures · {} px · through U{last} · rig in STAGE → 3D",
+                                    rows.len(),
+                                    rows.iter().map(|f| f.pixels).sum::<usize>()
+                                ),
+                                None => "No rig loaded · load one in STAGE → 3D".to_string(),
+                            };
+                            ui.label(egui::RichText::new(text).size(11.0).weak());
+                        } else if rig_free && ui.button("+ 3D rig").clicked() {
+                            light.spatial = Some(crate::stage::SpatialPatch {
+                                start_universe: next_free[i],
+                                start_channel: 1,
+                            });
+                            dirty = true;
+                        }
+                        if drop_rig {
+                            light.spatial = None;
+                            dirty = true;
+                        }
+                    }
                     // Activity meters
                     if let Some(sampler_id) = light.sampler_id
                         && let Some(frame) = state.lighting_last_frames.get(&sampler_id)
@@ -7987,83 +8083,6 @@ mod egui_impl {
                         ))
                         .size(11.0)
                         .weak(),
-                    );
-                });
-            });
-        }
-
-        // The 3D rig's DMX: the rig and its source are set in STAGE → 3D;
-        // here it is only switched on and pointed somewhere.
-        #[cfg(feature = "spatial")]
-        if !state.stage.spatial.model_path.is_empty() {
-            let rt = &state.spatial;
-            let out = &mut state.stage.spatial.output;
-            flow.item(ui, CARD_OUTER, |ui| {
-                output_card(ui, "3D", |ui| {
-                    ui.horizontal(|ui| {
-                        dirty |= ui.checkbox(&mut out.enabled, "Send DMX").changed();
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let running = rt.is_loaded() && rt.sending && rt.error.is_none();
-                            let (label, pill) = output_status(out.enabled, running, false);
-                            status_pill(ui, label, pill);
-                        });
-                    });
-                    egui::Grid::new("spatial_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                        let label = ui.label("protocol");
-                        let before = out.output_type.clone();
-                        egui::ComboBox::from_id_salt("spatial_protocol")
-                            .selected_text(out.output_type.label())
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut out.output_type, OutputType::ArtNet, "Art-Net");
-                                ui.selectable_value(&mut out.output_type, OutputType::Sacn, "sACN");
-                            })
-                            .response
-                            .labelled_by(label.id);
-                        dirty |= out.output_type != before;
-                        ui.end_row();
-
-                        let fallback =
-                            if out.output_type == OutputType::ArtNet { "broadcast" } else { "multicast" };
-                        let label = ui.label("dest IP");
-                        // A bad address shows as the card's error below.
-                        dirty |= ui
-                            .add(
-                                egui::TextEdit::singleline(&mut out.dest_ip)
-                                    .desired_width(150.0)
-                                    .hint_text(fallback),
-                            )
-                            .labelled_by(label.id)
-                            .changed();
-                        ui.end_row();
-                    });
-                    if let Some(error) = &rt.error {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
-                    }
-                    let pixels: usize = rt.fixtures.iter().map(|f| f.pixels).sum();
-                    // sACN has no universe 0, so the probes shift every universe up one.
-                    let shift = u16::from(out.output_type == OutputType::Sacn);
-                    let universes = rt
-                        .fixtures
-                        .iter()
-                        .map(|f| f.universe + shift)
-                        .fold(None, |r: Option<(u16, u16)>, u| {
-                            Some(r.map_or((u, u), |(lo, hi)| (lo.min(u), hi.max(u))))
-                        });
-                    let summary = match universes {
-                        Some((lo, hi)) if lo == hi => format!(
-                            "{} fixtures · {pixels} px · universe {lo}",
-                            rt.fixtures.len()
-                        ),
-                        Some((lo, hi)) => format!(
-                            "{} fixtures · {pixels} px · universes {lo}–{hi}",
-                            rt.fixtures.len()
-                        ),
-                        None => "No rig loaded yet".to_string(),
-                    };
-                    ui.label(
-                        egui::RichText::new(format!("{summary} · rig and source in STAGE → 3D"))
-                            .size(11.0)
-                            .weak(),
                     );
                 });
             });

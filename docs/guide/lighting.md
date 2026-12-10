@@ -12,6 +12,8 @@ There are two ways to place lights:
 - **LED surfaces** suit addressable strips in an arbitrary shape. You find
   each LED's position with a camera in **View → Calibrate**, then play the
   picture back onto them.
+- **A 3D rig** suits pixel bars placed in space: a glTF model of the rig,
+  in **STAGE → 3D** (builds with the `spatial` feature).
 
 The outputs themselves, and the switch that turns an LED strip on, are cards
 in **OUTPUT → LIGHTING**. Where the lights sit, and how they're patched, is in
@@ -103,6 +105,35 @@ the part of the picture it should show. Then, in **OUTPUT → LIGHTING**, tick
 **Drive sACN output** on the **LED** card to send it, and set its sACN
 priority there.
 
+## A 3D rig
+
+A rig is a glTF file (`.gltf` or `.glb`) you build in a 3D tool such as
+Blender and export. KOVVBOJ reads it; it doesn't edit it.
+
+- **Pixel bars** are objects named `LED_…`. Put the origin at the middle of
+  the bar, with its local **+Y** running from the first pixel to the last.
+  Give each two custom properties: `pixels` (1–170) and `length` (metres).
+  In Blender's glTF export, tick **Include → Custom Properties**, or the
+  bars won't load.
+- **Surfaces** are meshes named `SURFACE_<name>`, UV-unwrapped. Each shows
+  the STAGE surface called `<name>`: its source, cropped to it.
+- Anything else in the model is scenery.
+
+Load the file under **Rig** in **STAGE → 3D**. The inspector's **Source**
+picks what the bars sample: the master, a deck, a layer, or a surface. The
+picture is projected through the rig, so each pixel takes the colour where
+it sits.
+
+The rig's DMX goes out with a lighting output. On the output's card in
+**OUTPUT**, click **+ 3D rig** and set where it starts (**U** and **ch**).
+The bars are patched one after another from there, in the order they're in
+the file, and a bar is never split across universes. Each bar takes three
+channels per pixel (RGB) and a dimmer channel at the end, held at full. The
+rig list in **STAGE → 3D** shows every bar's address.
+
+The rig shares the output's stream with its segments, so they can share a
+universe on different channels. Only one output carries the rig.
+
 ## Checking your patch
 
 Two things to check when the colours or positions come out wrong:
@@ -113,3 +144,7 @@ Two things to check when the colours or positions come out wrong:
   wants multicast (empty dest IP) or unicast (its IP). Then check that
   another sender isn't winning on priority. The output's **Activity** in
   OUTPUT shows whether anything is being sent at all.
+- **Flicker**: two outputs are sending the same universe to the same place.
+  Each packet carries the whole universe, so they blank each other's
+  channels. **STAGE → LIGHTING** warns under **Patch overlaps**. Move one
+  output to other universes, or put both sets of lights on one output.
