@@ -1579,12 +1579,19 @@ impl KovvbojShell {
             // The heading selects the deck: its level, blend and chain then
             // go in the inspector, and ➕ in the library adds an effect to it.
             if ui
-                .selectable_label(
-                    selected,
-                    egui::RichText::new(label)
-                        .strong()
-                        .color(rustjay_gui::egui_theme::colors::ink_4()),
-                )
+                .selectable_label(selected, {
+                    // A chosen heading sits on the accent: leave its text to
+                    // the preset's chosen ink where it has one, or the grey
+                    // reads at under 2:1 on Noir's magenta.
+                    let text = egui::RichText::new(label).strong();
+                    let quiet = !selected
+                        || rustjay_gui::egui_theme::palette().chosen_ink.is_none();
+                    crate::ui::group_label(if quiet {
+                        text.color(rustjay_gui::egui_theme::colors::ink_4())
+                    } else {
+                        text
+                    })
+                })
                 .on_hover_text("Select the deck — edit it in the inspector, add effects from the library")
                 .clicked()
             {

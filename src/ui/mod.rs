@@ -318,6 +318,41 @@ pub fn drag_edge_scroll_delta(pos: f32, min: f32, max: f32) -> f32 {
 /// the viewport's edge scrolls that area, so off-screen drop targets stay
 /// reachable. Raised inside the content so this scroll area is the one that
 /// consumes it (egui 0.37 has no public offset setter); the clip rect is the viewport.
+/// A group label as sikemux's DESIGN.md sets them: spaced capitals, small.
+///
+/// Only in the proportional presets; the HUD ones keep the label exactly as
+/// the call site styled it, their headings having a look of their own. The
+/// colour stays the caller's, so a chosen heading can still take the
+/// preset's ink on the accent.
+#[cfg(all(feature = "mixer", feature = "egui"))]
+pub fn group_label(text: egui::RichText) -> egui::RichText {
+    if rustjay_gui::egui_theme::palette().proportional {
+        text.size(10.5).extra_letter_spacing(1.2)
+    } else {
+        text
+    }
+}
+
+/// The hairline that follows a group label across the rest of its row, in the
+/// proportional presets; nothing in the HUD ones. Takes whatever width is left
+/// in the current row, so call it last, or last inside a right-to-left layout
+/// whose other contents sit at the far end.
+#[cfg(all(feature = "mixer", feature = "egui"))]
+pub fn group_rule(ui: &mut egui::Ui) {
+    if !rustjay_gui::egui_theme::palette().proportional {
+        return;
+    }
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    let rect = rect.shrink2(egui::vec2(6.0, 0.0));
+    if rect.width() > 0.0 {
+        ui.painter().hline(
+            rect.x_range(),
+            rect.center().y,
+            egui::Stroke::new(1.0, rustjay_gui::egui_theme::colors::hair_2()),
+        );
+    }
+}
+
 #[cfg(all(feature = "mixer", feature = "egui"))]
 pub fn drag_edge_scroll(ui: &egui::Ui, dragging: bool, vertical: bool) {
     let view = ui.clip_rect();
@@ -1596,7 +1631,7 @@ mod egui_impl {
             // through on its way out. Per-layer opacity and blend live on the
             // layer rows — repeating them here was the old channel model.
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("MASTER").strong());
+                ui.label(super::group_label(egui::RichText::new("MASTER").strong()));
                 ui.add_space(8.0);
                 param_slider(ui, engine, super::MASTER_DIM, "Dim", 0.0, 1.0);
             });
@@ -2097,7 +2132,7 @@ mod egui_impl {
 
     /// What the inspector shows when nothing is selected.
     fn master_summary(ui: &mut egui::Ui, engine: &mut EngineState) {
-        ui.label(egui::RichText::new("MASTER").strong());
+        ui.label(super::group_label(egui::RichText::new("MASTER").strong()));
         ui.separator();
         param_slider(ui, engine, super::MASTER_DIM, "Dimmer", 0.0, 1.0);
         ui.add_space(6.0);
@@ -3548,11 +3583,11 @@ mod egui_impl {
                             let arrow = if open { "▼" } else { "▶" };
                             if ui
                                 .add(
-                                    egui::Button::new(
+                                    egui::Button::new(super::group_label(
                                         egui::RichText::new(format!("{arrow} {text}"))
                                             .size(10.0)
                                             .color(rustjay_gui::egui_theme::colors::ink_3()),
-                                    )
+                                    ))
                                     .small()
                                     .frame(false),
                                 )
@@ -3569,6 +3604,7 @@ mod egui_impl {
                                             .size(9.0)
                                             .color(rustjay_gui::egui_theme::colors::ink_4()),
                                     );
+                                    super::group_rule(ui);
                                 },
                             );
                         });
@@ -7441,7 +7477,7 @@ mod egui_impl {
         hud_frame(ui, false, 8.0, |ui| {
             ui.vertical(|ui| {
                 ui.set_width(CARD_W);
-                ui.label(egui::RichText::new(kind).size(10.0).weak());
+                ui.label(super::group_label(egui::RichText::new(kind).size(10.0).weak()));
                 body(ui)
             })
             .inner
@@ -7488,6 +7524,34 @@ mod egui_impl {
     /// A card's footprint: content, inner margin and stroke.
     #[cfg(any(feature = "projection", feature = "laser"))]
     const CARD_OUTER: f32 = CARD_W + 2.0 * 8.0 + 2.0;
+
+    /// An OUTPUT section's heading. The HUD presets keep their amber tick and
+    /// dashed rule; the proportional ones get sikemux's group label and
+    /// hairline, the count at the far end.
+    #[cfg(any(feature = "projection", feature = "laser"))]
+    fn section_header(ui: &mut egui::Ui, title: &str, counter: Option<&str>) {
+        if !rustjay_gui::egui_theme::palette().proportional {
+            return hud_section_header(ui, title, counter);
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                super::group_label(egui::RichText::new(title.to_uppercase()))
+                    .color(rustjay_gui::egui_theme::colors::ink_3()),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(c) = counter {
+                    ui.label(
+                        egui::RichText::new(c)
+                            .size(10.0)
+                            .color(rustjay_gui::egui_theme::colors::ink_4()),
+                    );
+                }
+                super::group_rule(ui);
+            });
+        });
+        ui.add_space(6.0);
+    }
 
     /// Cards left to right, wrapping, tops aligned.
     ///
@@ -7550,7 +7614,7 @@ mod egui_impl {
         use crate::stage::OutputType;
         let led = if state.stage.led_surface.is_some() { " · LED" } else { "" };
         let counter = format!("{} OUT{led}", state.stage.lighting_outputs.len());
-        hud_section_header(ui, "Lighting", Some(&counter));
+        section_header(ui, "Lighting", Some(&counter));
 
         let mut remove: Option<usize> = None;
         let mut add = false;
@@ -7734,7 +7798,7 @@ mod egui_impl {
     /// The material, its preview and the scan region stay in STAGE → Lasers.
     #[cfg(feature = "laser")]
     fn laser_section(ui: &mut egui::Ui, state: &mut KovvbojAppState) {
-        hud_section_header(ui, "Laser", None);
+        section_header(ui, "Laser", None);
         let (label, pill) = state.laser.status();
         let mut flow = CardFlow::new(ui);
         flow.item(ui, CARD_OUTER, |ui| {
@@ -7815,7 +7879,7 @@ mod egui_impl {
             state.stage.projectors.len(),
             state.stage.headless_outputs.len()
         );
-        hud_section_header(ui, "Video", Some(&counter));
+        section_header(ui, "Video", Some(&counter));
 
         let mut remove_proj: Option<usize> = None;
         let mut remove_hl: Option<usize> = None;
