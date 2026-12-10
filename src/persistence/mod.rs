@@ -521,7 +521,7 @@ fn default_true() -> bool {
 impl Default for UiPrefs {
     fn default() -> Self {
         Self {
-            palette: "kovvboj".to_string(),
+            palette: "kovvboj_noir".to_string(),
             library_width: default_library_width(),
             inspector_width: default_inspector_width(),
             open_windows: Vec::new(),
