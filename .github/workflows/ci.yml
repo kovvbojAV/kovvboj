@@ -37,7 +37,9 @@ jobs:
       # The Stage/projector kittest suites need `projection`. NDI builds without
       # its SDK since engine 0.2 (grafton-ndi 3 loads the runtime at run time).
       - run: cargo clippy --locked --all-targets --features projection,ndi -- -D warnings
-      - run: cargo test --locked --features projection --lib --bins
+      # The 3D layer (embedded Bevy) — releases build it, so CI should too.
+      - run: cargo clippy --locked --all-targets --features spatial -- -D warnings
+      - run: cargo test --locked --features spatial --lib --bins
       # ui_kittest one test at a time: since egui 0.37, parallel snapshot renders
       # segfault lavapipe (Mesa's software Vulkan) — serial runs are clean.
       - run: cargo test --locked --features projection --test ui_kittest -- --test-threads=1
@@ -70,4 +72,5 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
-      - run: cargo check --locked --all-targets --features projection
+      # spatial includes projection, and is what releases build.
+      - run: cargo check --locked --all-targets --features spatial

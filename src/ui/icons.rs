@@ -100,7 +100,7 @@ fn strokes(icon: Icon) -> &'static Strokes {
 
 fn parse(svg: &str) -> Strokes {
     let mut out = Strokes::new();
-    if let Ok(tree) = usvg::Tree::from_str(svg, &usvg::Options::default()) {
+    if let Ok(tree) = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()) {
         walk(tree.root(), &mut out);
     }
     out
