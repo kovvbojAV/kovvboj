@@ -414,6 +414,11 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub led_map: Option<(String, Option<LedMapSend>)>,
+    /// The universes a running LED calibration flashes, which sACN lighting
+    /// outputs leave to it. Set by the shell every frame; empty when idle.
+    #[serde(skip)]
+    #[cfg(feature = "projection")]
+    pub calibrating_universes: Vec<u16>,
     /// The LED surface's pixel sampler, while a lighting output carries it.
     #[serde(skip)]
     #[cfg(feature = "projection")]
@@ -1211,6 +1216,8 @@ impl Default for KovvbojAppState {
             #[cfg(feature = "projection")]
             led_sampler: None,
             #[cfg(feature = "projection")]
+            calibrating_universes: Vec::new(),
+            #[cfg(feature = "projection")]
             lighting_senders: std::collections::HashMap::new(),
             #[cfg(feature = "projection")]
             lighting_last_frames: std::collections::HashMap::new(),
@@ -1284,6 +1291,16 @@ fn build_dmx_sender(
 /// over the part of the canvas its map is placed on, at canvas resolution,
 /// read back and looked up at each LED. Returns its DMX and the channels it
 /// takes; `None` while no output carries it, or before the first readback.
+/// `frame` without `skip`'s universes, so its sender stops sending them.
+#[cfg(feature = "projection")]
+fn without_universes(frame: &rustjay_lighting::DmxFrame, skip: &[u16]) -> rustjay_lighting::DmxFrame {
+    let mut kept = rustjay_lighting::DmxFrame::new();
+    for (universe, data) in frame.iter().filter(|(u, _)| !skip.contains(u)) {
+        kept.set(universe, *data);
+    }
+    kept
+}
+
 /// An LED map loaded for sending: its sampler, and the channels it takes.
 #[cfg(feature = "projection")]
 pub type LedMapSend = (rustjay_ledmap::PointMap, Vec<rustjay_lighting::PatchSpan>);
@@ -4674,7 +4691,17 @@ impl EffectPlugin for KovvbojRootPlugin {
                                         .find(|p| p.id == rig.profile)
                                         .or(profiles.first())
                                 {
-                                    state.spatial.write_dmx(&mut frame, profile, lo.gamma);
+                                    state.spatial.write_dmx(&mut frame, profile, lo.gamma, &rig.color);
+                                }
+                                // A running calibration flashes these on its
+                                // own; an sACN output sending them too would
+                                // fight it.
+                                // ponytail: sACN outputs only — Art-Net's
+                                // numbering against sACN's is the node's call.
+                                if lo.output_type == OutputType::Sacn
+                                    && !state.calibrating_universes.is_empty()
+                                {
+                                    frame = without_universes(&frame, &state.calibrating_universes);
                                 }
                                 state.lighting_last_frames.insert(sampler_id, frame.clone());
                                 if let Some(sender) = state.lighting_senders.get(&sampler_id) {
@@ -5195,6 +5222,19 @@ fn source_entry_to_api(e: &crate::sources::SourceEntry) -> KovvbojSourceEntry {
 #[cfg(all(test, feature = "mixer"))]
 mod tests {
     use super::*;
+
+    /// A calibration's universes leave the frame; the rest stay as they were.
+    #[cfg(feature = "projection")]
+    #[test]
+    fn without_universes_drops_only_those() {
+        let mut frame = rustjay_lighting::DmxFrame::new();
+        for u in 1..=3 {
+            frame.universe_mut(u)[0] = u as u8;
+        }
+        let kept = without_universes(&frame, &[2]);
+        let universes: Vec<_> = kept.iter().map(|(u, d)| (u, d[0])).collect();
+        assert_eq!(universes, [(1, 1), (3, 3)]);
+    }
 
     /// The LED tile is the placed quad's box at canvas resolution, clipped to
     /// the canvas, and the quad lands in the tile's corners.

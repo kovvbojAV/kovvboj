@@ -98,10 +98,11 @@ the strips still until it finishes. It saves the map to the output file.
 
 Closing the window stops a calibration that's still running.
 
-Calibration sends its flashes on its own, over sACN multicast. If the strip
-is already going out from a lighting output, take it off that output first
-(the **×** on its **LED map** row), or the output and the flashes fight
-over the same channels.
+Calibration sends its flashes on its own, over sACN multicast. While it runs,
+sACN lighting outputs leave the universes it flashes alone, so nothing fights
+the flashes, the strip's own output included. An Art-Net output isn't held
+back, as nodes number Art-Net and sACN universes differently: switch off an
+Art-Net output on the same node while you calibrate.
 
 ### 2. Play back (LED surface)
 
@@ -140,10 +141,12 @@ The rig's DMX goes out with a lighting output. On the output's card in
 **OUTPUT**, click **+ 3D rig**, set where it starts (**U** and **ch**), and
 pick the bars' **profile** (RGB, GRB, RGBW, and the rest of the fixture
 profiles). Each pixel takes the profile's channels, through the output's
-gamma, as a segment's do. The bars are patched one after another from the
-start, in the order they're in the file. A bar that fits in a universe is
-never split; a longer one carries on into the next universe a whole pixel at
-a time. The rig list in **STAGE → 3D** shows every bar's address.
+gamma, as a segment's do. Its colour trims (brightness, gain, dimmer and
+white) are under **Colour** in the 3D layer's inspector. The bars are patched
+one after another from the start, in the order they're in the file. A bar
+that fits in a universe is never split; a longer one carries on into the next
+universe a whole pixel at a time. The rig list in **STAGE → 3D** shows every
+bar's address.
 
 The rig shares the output's stream with its segments, so they can share a
 universe on different channels. Only one output carries the rig.

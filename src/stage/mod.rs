@@ -473,7 +473,7 @@ impl OrbitCamera {
 
 /// Where a lighting device patches the 3D rig, and how: its bars pack one
 /// after another from here, each pixel in `profile`'s channels.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct SpatialPatch {
     pub start_universe: u16,
     /// 1–512.
@@ -481,6 +481,9 @@ pub struct SpatialPatch {
     /// A [`FixtureProfile`] id, as on a segment.
     #[serde(default = "default_rig_profile")]
     pub profile: String,
+    /// Trims after gamma, as a segment's.
+    #[serde(default)]
+    pub color: SegmentColor,
 }
 
 fn default_rig_profile() -> String {

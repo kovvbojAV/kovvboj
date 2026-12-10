@@ -123,17 +123,20 @@ impl SpatialRuntime {
     }
 
     /// Write the rig's newest colours into `frame`, a lighting device's, at
-    /// its patch: each pixel through the device's gamma and the patch's
+    /// its patch: each pixel through the device's gamma, the patch's trims and
     /// profile, as a segment's are. Only the rig's channels are touched.
-    pub fn write_dmx(&self, frame: &mut DmxFrame, profile: &FixtureProfile, gamma: f32) {
+    pub fn write_dmx(
+        &self,
+        frame: &mut DmxFrame,
+        profile: &FixtureProfile,
+        gamma: f32,
+        color: &SegmentColor,
+    ) {
         let Some(scene) = &self.scene else {
             return;
         };
         let scene = scene.lock().unwrap_or_else(|e| e.into_inner());
         let colors = scene.probes().latest_colors();
-        // ponytail: the default trims; a rig colour editor (as segments have)
-        // when one is asked for.
-        let color = SegmentColor::default();
         let mut first = 0;
         for row in &self.fixtures {
             // Nothing evaluated yet: no colours to send.
@@ -143,7 +146,7 @@ impl SpatialRuntime {
             first += row.pixels;
             let data: Vec<u8> = pixels
                 .iter()
-                .flat_map(|c| rustjay_lighting::color_pipeline(display_bgra(*c), gamma, &color, profile))
+                .flat_map(|c| rustjay_lighting::color_pipeline(display_bgra(*c), gamma, color, profile))
                 .collect();
             rustjay_lighting::pack_fixtures(frame, row.footprint, &data, row.universe, row.channel);
         }

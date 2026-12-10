@@ -6239,6 +6239,14 @@ mod egui_impl {
             .size(11.0)
             .weak(),
         );
+        // The trims are part of the patch, on the output that sends the rig.
+        if let Some(output) = state.stage.lighting_outputs.iter_mut().find(|o| o.spatial.is_some())
+            && let Some(patch) = output.spatial.as_mut()
+        {
+            ui.separator();
+            ui.label(egui::RichText::new(format!("Colour · sent by {}", output.name)).strong());
+            dirty |= color_editor(ui, &mut patch.color, egui::IdSalt::new("rig_color"));
+        }
         if dirty {
             state.save_workspace();
         }
@@ -6340,6 +6348,65 @@ mod egui_impl {
         if dirty {
             state.save_workspace();
         }
+    }
+
+    /// Colour trims applied after gamma, for a segment or the 3D rig:
+    /// brightness, RGB gain, master dimmer, and white for RGBW fixtures. True
+    /// when anything changed.
+    #[cfg(feature = "projection")]
+    fn color_editor(
+        ui: &mut egui::Ui,
+        color: &mut crate::stage::SegmentColor,
+        id: egui::IdSalt,
+    ) -> bool {
+        use crate::stage::WhiteMode;
+        let mut changed = false;
+        ui.push_id(id, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let [r, g, b] = &mut color.gain;
+                for (label, value, max) in [
+                    ("bright:", &mut color.brightness, 2.0),
+                    ("gain R:", r, 2.0),
+                    ("G:", g, 2.0),
+                    ("B:", b, 2.0),
+                    ("dim:", &mut color.master_dimmer, 1.0),
+                ] {
+                    let label = ui.label(label);
+                    changed |= ui
+                        .add(egui::DragValue::new(value).speed(0.01).range(0.0..=max))
+                        .labelled_by(label.id)
+                        .changed();
+                }
+            });
+            ui.horizontal(|ui| {
+                const MODES: [&str; 3] = ["Off", "Min", "MinSubtract"];
+                let before = color.white;
+                let (mut mode, mut amount) = match before {
+                    WhiteMode::Off => (0, 1.0),
+                    WhiteMode::Min { amount } => (1, amount),
+                    WhiteMode::MinSubtract { amount } => (2, amount),
+                };
+                let label = ui.label("white:");
+                egui::ComboBox::from_id_salt("white")
+                    .selected_text(MODES[mode])
+                    .show_ui(ui, |ui| {
+                        for (i, name) in MODES.into_iter().enumerate() {
+                            ui.selectable_value(&mut mode, i, name);
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+                ui.add(egui::DragValue::new(&mut amount).speed(0.01).range(0.0..=2.0))
+                    .labelled_by(label.id);
+                color.white = match mode {
+                    0 => WhiteMode::Off,
+                    1 => WhiteMode::Min { amount },
+                    _ => WhiteMode::MinSubtract { amount },
+                };
+                changed |= color.white != before;
+            });
+        });
+        changed
     }
 
     /// The LIGHTING layer's list: the placeable LED surface.
@@ -6704,118 +6771,7 @@ mod egui_impl {
                                     ui.label(format!("sample: {}", seg.sample_mode.label()))
                                         .on_hover_text("Only Point sampling is available in M3");
                                 });
-                                ui.horizontal(|ui| {
-                                    ui.label("bright:");
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut seg.color.brightness)
-                                                .speed(0.01)
-                                                .range(0.0..=2.0),
-                                        )
-                                        .changed()
-                                    {
-                                        light_dirty = true;
-                                    }
-                                    ui.label("gain R:");
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut seg.color.gain[0])
-                                                .speed(0.01)
-                                                .range(0.0..=2.0),
-                                        )
-                                        .changed()
-                                    {
-                                        light_dirty = true;
-                                    }
-                                    ui.label("G:");
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut seg.color.gain[1])
-                                                .speed(0.01)
-                                                .range(0.0..=2.0),
-                                        )
-                                        .changed()
-                                    {
-                                        light_dirty = true;
-                                    }
-                                    ui.label("B:");
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut seg.color.gain[2])
-                                                .speed(0.01)
-                                                .range(0.0..=2.0),
-                                        )
-                                        .changed()
-                                    {
-                                        light_dirty = true;
-                                    }
-                                    ui.label("dim:");
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut seg.color.master_dimmer)
-                                                .speed(0.01)
-                                                .range(0.0..=1.0),
-                                        )
-                                        .changed()
-                                    {
-                                        light_dirty = true;
-                                    }
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label("white:");
-                                    let mut white_mode = match seg.color.white {
-                                        crate::stage::WhiteMode::Off => 0usize,
-                                        crate::stage::WhiteMode::Min { .. } => 1,
-                                        crate::stage::WhiteMode::MinSubtract { .. } => 2,
-                                    };
-                                    let prev_white = white_mode;
-                                    egui::ComboBox::from_id_salt(format!("seg_white_{}_{}", i, si))
-                                        .selected_text(match white_mode {
-                                            0 => "Off",
-                                            1 => "Min",
-                                            _ => "MinSubtract",
-                                        })
-                                        .show_ui(ui, |ui| {
-                                            ui.selectable_value(&mut white_mode, 0, "Off");
-                                            ui.selectable_value(&mut white_mode, 1, "Min");
-                                            ui.selectable_value(&mut white_mode, 2, "MinSubtract");
-                                        });
-                                    if white_mode != prev_white {
-                                        let amount = match seg.color.white {
-                                            crate::stage::WhiteMode::Off => 1.0,
-                                            crate::stage::WhiteMode::Min { amount }
-                                            | crate::stage::WhiteMode::MinSubtract { amount } => {
-                                                amount
-                                            }
-                                        };
-                                        seg.color.white = match white_mode {
-                                            0 => crate::stage::WhiteMode::Off,
-                                            1 => crate::stage::WhiteMode::Min { amount },
-                                            _ => crate::stage::WhiteMode::MinSubtract { amount },
-                                        };
-                                        light_dirty = true;
-                                    }
-                                    let mut amount = match seg.color.white {
-                                        crate::stage::WhiteMode::Off => 1.0,
-                                        crate::stage::WhiteMode::Min { amount }
-                                        | crate::stage::WhiteMode::MinSubtract { amount } => amount,
-                                    };
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut amount)
-                                                .speed(0.01)
-                                                .range(0.0..=2.0),
-                                        )
-                                        .changed()
-                                    {
-                                        seg.color.white = match white_mode {
-                                            0 => crate::stage::WhiteMode::Off,
-                                            1 => crate::stage::WhiteMode::Min { amount },
-                                            _ => crate::stage::WhiteMode::MinSubtract { amount },
-                                        };
-                                        light_dirty = true;
-                                    }
-                                });
+                                light_dirty |= color_editor(ui, &mut seg.color, egui::IdSalt::new(("seg_color", i, si)));
                             });
                         });
                     }
@@ -6826,8 +6782,10 @@ mod egui_impl {
                         .push(crate::stage::LightingSegment::default());
                     light_dirty = true;
                 }
+                // The last segment stays, unless the output carries something
+                // else to send.
                 if let Some(si) = remove_segment
-                    && light.segments.len() > 1
+                    && (light.segments.len() > 1 || light.spatial.is_some() || light.led_map)
                 {
                     light.segments.remove(si);
                     light_dirty = true;
@@ -8087,6 +8045,7 @@ mod egui_impl {
                                 start_universe: next_free[i],
                                 start_channel: 1,
                                 profile: "rgb".to_string(),
+                                color: Default::default(),
                             });
                             dirty = true;
                         }
