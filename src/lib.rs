@@ -243,6 +243,8 @@ pub mod persistence;
 pub mod previs;
 pub mod scene;
 pub mod sources;
+#[cfg(feature = "spatial")]
+pub mod spatial;
 pub mod stage;
 pub mod thumbs;
 #[cfg(feature = "projection")]
@@ -366,6 +368,10 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "laser")]
     pub laser: crate::ui::LaserTab,
+    /// STAGE's 3D rig, running; `stage.spatial` is what gets saved.
+    #[serde(skip)]
+    #[cfg(feature = "spatial")]
+    pub spatial: crate::spatial::SpatialRuntime,
     /// Pending scene to apply on next `prepare()` (runtime preset/workspace load).
     #[serde(skip)]
     #[cfg(feature = "mixer")]
@@ -402,12 +408,16 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub projection_handle: Option<std::sync::Arc<std::sync::Mutex<dyn std::any::Any + Send>>>,
-    /// Whether the LED strip's StartLed has gone out and no StopLed since.
-    /// Driven by the shell every frame; the engine reports nothing back, so
-    /// this is what OUTPUT's LED pill can honestly say.
+    /// The LED surface's map, by the path it was loaded from: the sampler and
+    /// the channels it takes, or `None` if it would not load (retried when the
+    /// path changes).
     #[serde(skip)]
     #[cfg(feature = "projection")]
-    pub led_live: bool,
+    pub led_map: Option<(String, Option<LedMapSend>)>,
+    /// The LED surface's pixel sampler, while a lighting output carries it.
+    #[serde(skip)]
+    #[cfg(feature = "projection")]
+    pub led_sampler: Option<rustjay_projection::SamplerId>,
     /// Active DMX senders keyed by sampler id. Not serialized; (re)built by the
     /// reconcile loop. Using the sampler id as the key keeps the sender attached
     /// to its output even when outputs are reordered or removed.
@@ -420,10 +430,11 @@ pub struct KovvbojAppState {
     #[cfg(feature = "projection")]
     pub lighting_last_frames:
         std::collections::HashMap<rustjay_projection::SamplerId, rustjay_lighting::DmxFrame>,
-    /// Latest DMX patch overlap warnings, computed each frame for the UI.
+    /// Latest DMX patch warnings, computed each frame for the UI (see
+    /// [`crate::stage::patch_warnings`]).
     #[serde(skip)]
     #[cfg(feature = "projection")]
-    pub lighting_overlap_warnings: Vec<rustjay_lighting::Overlap>,
+    pub lighting_overlap_warnings: Vec<String>,
     /// One view per channel a lighting segment samples, keyed by channel uuid
     /// and tagged with the texture generation it was made from. A pixel
     /// sampler compares tile sources by `Arc` pointer, so the same view has
@@ -1145,6 +1156,8 @@ impl Default for KovvbojAppState {
             pending_library_folder: std::sync::Arc::new(std::sync::Mutex::new(None)),
             #[cfg(feature = "laser")]
             laser: crate::ui::LaserTab::new(),
+            #[cfg(feature = "spatial")]
+            spatial: Default::default(),
             ready: false,
             selection: Selection::None,
             selected_layers: std::collections::HashSet::new(),
@@ -1194,7 +1207,9 @@ impl Default for KovvbojAppState {
             #[cfg(feature = "projection")]
             projection_handle: None,
             #[cfg(feature = "projection")]
-            led_live: false,
+            led_map: None,
+            #[cfg(feature = "projection")]
+            led_sampler: None,
             #[cfg(feature = "projection")]
             lighting_senders: std::collections::HashMap::new(),
             #[cfg(feature = "projection")]
@@ -1263,6 +1278,84 @@ fn build_dmx_sender(
         _ => Box::new(SacnTransport::new(dest, transport.priority, "KOVVBOJ")?),
     };
     Ok(rustjay_lighting::DmxSender::spawn(tx, transport.fps))
+}
+
+/// Sample the LED surface for the lighting output that carries it: one tile
+/// over the part of the canvas its map is placed on, at canvas resolution,
+/// read back and looked up at each LED. Returns its DMX and the channels it
+/// takes; `None` while no output carries it, or before the first readback.
+/// An LED map loaded for sending: its sampler, and the channels it takes.
+#[cfg(feature = "projection")]
+pub type LedMapSend = (rustjay_ledmap::PointMap, Vec<rustjay_lighting::PatchSpan>);
+
+#[cfg(feature = "projection")]
+fn sample_led_map(
+    stage: &crate::stage::KovvbojStage,
+    led_map: &mut Option<(String, Option<LedMapSend>)>,
+    led_sampler: &mut Option<rustjay_projection::SamplerId>,
+    sub: &mut rustjay_engine::ProjectionSubsystem,
+    active: &mut std::collections::HashSet<rustjay_projection::SamplerId>,
+) -> Option<(rustjay_lighting::DmxFrame, Vec<rustjay_lighting::PatchSpan>)> {
+    let carried = stage.lighting_outputs.iter().any(|o| o.led_map);
+    let Some(led) = stage.led_surface.as_ref().filter(|_| carried) else {
+        // Left out of `active`, the sampler is dropped as stale.
+        *led_sampler = None;
+        return None;
+    };
+    if led_map.as_ref().is_none_or(|(path, _)| *path != led.path) {
+        let loaded = rustjay_ledmap::LedMap::load(&led.path)
+            .inspect_err(|e| log::warn!("[LED] could not load {}: {e:#}", led.path))
+            .ok()
+            .map(|map| {
+                let spans = crate::stage::led_map_spans(&map, "LED");
+                (rustjay_ledmap::PointMap::from_ledmap(&map), spans)
+            });
+        *led_map = Some((led.path.clone(), loaded));
+    }
+    let (size, region, quad) = led_tile(&led.quad, stage.canvas_size);
+    let layout = rustjay_projection::AtlasLayout::from_segments([(size, region)]);
+    let id = match *led_sampler {
+        Some(id) => {
+            sub.update_pixel_sampler(id, layout);
+            id
+        }
+        None => *led_sampler.insert(sub.add_pixel_sampler(layout)?),
+    };
+    active.insert(id);
+    let (px, layout) = sub.pixel_sampler_atlas(id)?;
+    // Mid-resize, the newest readback can still be the old size.
+    let tile = layout.tiles.first()?;
+    if px.len() != (layout.size[0] * layout.size[1] * 4) as usize {
+        return None;
+    }
+    let bgra = rustjay_lighting::demux_tile(
+        px,
+        layout.size[0],
+        tile.offset,
+        tile.size,
+        rustjay_lighting::ScanOrder::default(),
+    )
+    .concat();
+    let (_, Some((map, spans))) = led_map.as_mut()? else {
+        return None;
+    };
+    map.set_placement(Some(quad));
+    Some((map.sample(&bgra, size[0] as usize, size[1] as usize), spans.clone()))
+}
+
+/// The tile an LED map is sampled through: its size in pixels (the placed
+/// quad's bounding box at canvas resolution, at most 2048 a side), its region
+/// on the canvas, and the quad in the tile's own 0–1 coordinates.
+#[cfg(feature = "projection")]
+fn led_tile(quad: &[[f32; 2]; 4], canvas: [u32; 2]) -> ([u32; 2], [f32; 4], [[f32; 2]; 4]) {
+    let lo = quad.iter().fold([1.0f32; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+    let hi = quad.iter().fold([0.0f32; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+    let lo = lo.map(|v| v.clamp(0.0, 1.0));
+    let hi = [hi[0].clamp(lo[0], 1.0), hi[1].clamp(lo[1], 1.0)];
+    let span = [(hi[0] - lo[0]).max(1e-6), (hi[1] - lo[1]).max(1e-6)];
+    let size = [0, 1].map(|a| ((span[a] * canvas[a] as f32).ceil() as u32).clamp(1, 2048));
+    let local = quad.map(|p| [(p[0] - lo[0]) / span[0], (p[1] - lo[1]) / span[1]]);
+    (size, [lo[0], lo[1], hi[0], hi[1]], local)
 }
 
 /// Build the atlas layout that packs all of an output's segments.
@@ -2764,6 +2857,19 @@ impl EffectPlugin for KovvbojRootPlugin {
         cfg!(feature = "projection")
     }
 
+    /// What the embedded Bevy renderer of the 3D layer needs from the GPU.
+    #[cfg(feature = "spatial")]
+    fn required_features(&self) -> wgpu::Features {
+        rustjay_spatial::required_features()
+    }
+
+    /// The usual init, and keep the GPU handles a 3D rig loaded later needs.
+    fn init_with_context(&mut self, context: rustjay_core::GpuContext<'_>) {
+        #[cfg(feature = "spatial")]
+        crate::spatial::remember_gpu(&context);
+        self.init(context.device, context.queue);
+    }
+
     fn shader_source(&self) -> &'static str {
         r#"
         @vertex
@@ -4081,6 +4187,16 @@ impl EffectPlugin for KovvbojRootPlugin {
             }
         }
 
+        // The 3D rig: built, rebuilt or dropped to match the stage, then stepped.
+        #[cfg(feature = "spatial")]
+        crate::spatial::prepare(
+            &mut state.spatial,
+            &state.stage,
+            device,
+            queue,
+            engine.show_time_seconds,
+        );
+
         // Sync headless outputs: add any newly-enabled configs.
         #[cfg(feature = "projection")]
         {
@@ -4414,7 +4530,14 @@ impl EffectPlugin for KovvbojRootPlugin {
 
                         let profiles = state.stage.fixture_profiles.clone();
                         let mut active_ids = HashSet::new();
-                        let mut overlap_spans = Vec::new();
+                        let mut patches = Vec::new();
+                        let led_frame = sample_led_map(
+                            &state.stage,
+                            &mut state.led_map,
+                            &mut state.led_sampler,
+                            sub,
+                            &mut active_ids,
+                        );
 
                         // Lock the mixer once to resolve channel-sourced segments
                         // to their channel textures (released at block end).
@@ -4423,20 +4546,22 @@ impl EffectPlugin for KovvbojRootPlugin {
 
                         for lo in state.stage.lighting_outputs.iter_mut() {
                             // Collect patch spans for overlap detection.
-                            for seg in lo.segments.iter().filter(|s| s.enabled) {
-                                let profile = profiles.iter().find(|p| p.id == seg.profile);
-                                let footprint = profile.map(|p| p.channels.len()).unwrap_or(3);
-                                let count = (seg.grid[0] as usize) * (seg.grid[1] as usize);
-                                overlap_spans.extend(crate::stage::lighting_segment_spans(
-                                    &lo.output_type,
-                                    lo.name.clone(),
-                                    seg.name.clone(),
-                                    seg.start_universe,
-                                    seg.start_channel,
-                                    footprint,
-                                    count,
-                                ));
+                            let mut overlap_spans = Vec::new();
+                            #[cfg(feature = "spatial")]
+                            if lo.spatial.is_some() {
+                                overlap_spans.extend(state.spatial.spans(&lo.name));
                             }
+                            if lo.led_map
+                                && let Some((_, Some((_, spans)))) = &state.led_map
+                            {
+                                overlap_spans.extend(spans.iter().cloned());
+                            }
+                            overlap_spans.extend(crate::stage::device_segment_spans(lo, &profiles));
+                            patches.push((
+                                lo.name.clone(),
+                                crate::stage::lighting_destination(lo),
+                                overlap_spans,
+                            ));
 
                             let want = lo.enabled
                                 && matches!(lo.output_type, OutputType::Sacn | OutputType::ArtNet);
@@ -4534,7 +4659,18 @@ impl EffectPlugin for KovvbojRootPlugin {
                             }
 
                             if let Some((px, layout)) = sub.pixel_sampler_atlas(sampler_id) {
-                                let frame = build_dmx_frame(lo, &profiles, px, layout);
+                                let mut frame = build_dmx_frame(lo, &profiles, px, layout);
+                                // The LED map and the rig share this device's
+                                // stream: their channels go over the segments'.
+                                if lo.led_map
+                                    && let Some((led, spans)) = &led_frame
+                                {
+                                    crate::stage::overlay(&mut frame, led, spans);
+                                }
+                                #[cfg(feature = "spatial")]
+                                if lo.spatial.is_some() {
+                                    state.spatial.overlay(&mut frame);
+                                }
                                 state.lighting_last_frames.insert(sampler_id, frame.clone());
                                 if let Some(sender) = state.lighting_senders.get(&sampler_id) {
                                     sender.submit(frame);
@@ -4560,8 +4696,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                         sub.remove_stale_pixel_samplers(&active_ids);
 
                         // Compute overlap warnings for the UI.
-                        state.lighting_overlap_warnings =
-                            rustjay_lighting::find_overlaps(&overlap_spans);
+                        state.lighting_overlap_warnings = crate::stage::patch_warnings(&patches);
                     }
 
                     // Publish active output sinks (projectors + headless) for the
@@ -4809,6 +4944,19 @@ impl EffectPlugin for KovvbojRootPlugin {
                 .thumbs
                 .update(ctx.device, ctx.encoder, ctx.vertex_buffer, &mixer);
 
+            // The 3D rig samples its source from what render_to just drew.
+            #[cfg(feature = "spatial")]
+            crate::spatial::render(
+                &mut app_state.spatial,
+                &app_state.stage,
+                &mixer,
+                ctx.device,
+                ctx.encoder,
+                ctx.queue,
+                ctx.vertex_buffer,
+                ctx.engine_state.show_time_seconds as f32,
+            );
+
             // A deck pop-out samples the deck's own texture, whichever one holds
             // its image this frame. Only while a window is open — its stage
             // holds the slot's only other handle.
@@ -5042,6 +5190,22 @@ fn source_entry_to_api(e: &crate::sources::SourceEntry) -> KovvbojSourceEntry {
 #[cfg(all(test, feature = "mixer"))]
 mod tests {
     use super::*;
+
+    /// The LED tile is the placed quad's box at canvas resolution, clipped to
+    /// the canvas, and the quad lands in the tile's corners.
+    #[cfg(feature = "projection")]
+    #[test]
+    fn led_tile_covers_the_placed_quad_at_canvas_resolution() {
+        let quad = [[0.25, 0.5], [0.75, 0.5], [0.75, 1.0], [0.25, 1.0]];
+        let (size, region, local) = led_tile(&quad, [1920, 1080]);
+        assert_eq!((size, region), ([960, 540], [0.25, 0.5, 0.75, 1.0]));
+        assert_eq!(local, rustjay_ledmap::IDENTITY_QUAD);
+
+        let off_left = [[-0.5, 0.0], [0.5, 0.0], [0.5, 1.0], [-0.5, 1.0]];
+        let (size, region, local) = led_tile(&off_left, [1920, 1080]);
+        assert_eq!((size, region), ([960, 1080], [0.0, 0.0, 0.5, 1.0]));
+        assert_eq!(local[1], [1.0, 0.0]);
+    }
 
     #[cfg(feature = "projection")]
     #[test]

@@ -241,19 +241,22 @@ impl KovvbojSurface {
 }
 
 /// A placeable freeform-LED surface: a recovered `ledmap.json` positioned on the
-/// stage canvas via a quad (`[TL, TR, BR, BL]` in `[0,1]`), driven to the sACN
-/// LED output. Unlike grid [`LightingOutput`]s, the sample positions are the
-/// LEDs' own recovered `(u,v)` (mapped through the quad), not a `cols×rows` grid.
+/// stage canvas via a quad (`[TL, TR, BR, BL]` in `[0,1]`), and sent by the
+/// [`LightingOutput`] that carries it (`led_map`). Unlike segments, the sample
+/// positions are the LEDs' own recovered `(u,v)` (mapped through the quad),
+/// not a `cols×rows` grid, and each LED keeps the address in its map.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LedSurface {
     /// Path to the `ledmap.json`.
     pub path: String,
     /// Placement quad on the stage canvas: `[TL, TR, BR, BL]`, normalized.
     pub quad: [[f32; 2]; 4],
-    /// Whether the sACN LED output is live.
+    /// Legacy: the old LED output's switch and sACN priority, from before a
+    /// lighting output carried the strip. Read once on load, to move a lit
+    /// strip onto an output (see [`KovvbojStage::migrate_legacy_segments`]).
+    #[serde(default, skip_serializing)]
     pub enabled: bool,
-    /// sACN priority (0–200).
-    #[serde(default = "led_priority_default")]
+    #[serde(default = "led_priority_default", skip_serializing)]
     pub priority: u8,
     /// Runtime cache of each LED's `(u,v)` loaded from `path`, for drawing.
     #[serde(skip)]
@@ -392,6 +395,91 @@ impl Default for LedSurface {
     }
 }
 
+/// STAGE's 3D layer, as saved: plain settings. The running scene is
+/// `crate::spatial`, built only with the `spatial` feature, so a set reads and
+/// writes the same in every build.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpatialConfig {
+    /// A `.gltf` / `.glb` whose `LED_*` nodes are the fixtures; empty for none.
+    pub model_path: String,
+    /// What the rig samples, projected through 3D space.
+    pub source: SpatialSource,
+    pub camera: OrbitCamera,
+    /// Mark each pixel in the colour it is sending.
+    pub probe_preview: bool,
+}
+
+impl Default for SpatialConfig {
+    fn default() -> Self {
+        Self {
+            model_path: String::new(),
+            source: SpatialSource::Master,
+            camera: OrbitCamera::default(),
+            probe_preview: true,
+        }
+    }
+}
+
+/// What a 3D rig samples.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SpatialSource {
+    /// The finished mix.
+    #[default]
+    Master,
+    /// Deck A (0) or B (1), before the crossfader.
+    Deck(usize),
+    /// One layer, by uuid.
+    Layer(String),
+    /// What a STAGE surface shows, by uuid: its source, cropped to it.
+    Surface(String),
+}
+
+/// The 3D view's camera, orbiting `target`: yaw about Y and pitch above the
+/// ground, in radians, at `distance` metres.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OrbitCamera {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    pub target: [f32; 3],
+}
+
+impl Default for OrbitCamera {
+    /// Where the scene's own camera starts: (5, 4, 7) looking at the origin.
+    fn default() -> Self {
+        Self {
+            yaw: 5.0_f32.atan2(7.0),
+            pitch: (4.0 / 90.0_f32.sqrt()).asin(),
+            distance: 90.0_f32.sqrt(),
+            target: [0.0; 3],
+        }
+    }
+}
+
+impl OrbitCamera {
+    /// The camera's position, in Spatial Coordinates (metres, Y up).
+    pub fn eye(&self) -> [f32; 3] {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        [
+            self.target[0] + self.distance * cp * sy,
+            self.target[1] + self.distance * sp,
+            self.target[2] + self.distance * cp * cy,
+        ]
+    }
+}
+
+/// Where a lighting device patches the 3D rig: its fixtures pack one after
+/// another from here, never split across universes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpatialPatch {
+    pub start_universe: u16,
+    /// 1–512.
+    pub start_channel: u16,
+}
+
 /// The stage holds all surfaces, projector configs, and headless output configs.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct KovvbojStage {
@@ -420,6 +508,10 @@ pub struct KovvbojStage {
     /// Fixture profile library. Built-in profiles are injected on load if missing.
     #[serde(default)]
     pub fixture_profiles: Vec<FixtureProfile>,
+    /// STAGE's 3D layer: a glTF rig of LED fixtures, what it samples, the view
+    /// and the DMX output. Saved whether or not this build can run it.
+    #[serde(default)]
+    pub spatial: SpatialConfig,
     /// Index of the currently selected surface in the UI (not serialized).
     #[serde(skip)]
     pub selected_surface_index: usize,
@@ -471,6 +563,7 @@ impl KovvbojStage {
             laser_placement: None,
             laser_field: full_scan_field(),
             fixture_profiles: builtin_fixture_profiles(),
+            spatial: SpatialConfig::default(),
             selected_surface_index: 0,
             cached_source_options: Vec::new(),
             #[cfg(feature = "projection")]
@@ -563,6 +656,25 @@ impl KovvbojStage {
     /// Migrate pre-M3 single-segment lighting outputs into the multi-segment
     /// `segments` table. Idempotent.
     pub fn migrate_legacy_segments(&mut self) {
+        // A strip that was on keeps going out, now from an output of its own
+        // that sends what the old LED output did: sACN multicast.
+        if let Some(led) = self.led_surface.as_mut()
+            && std::mem::take(&mut led.enabled)
+            && !self.lighting_outputs.iter().any(|o| o.led_map)
+        {
+            self.lighting_outputs.push(LightingOutput {
+                name: "LED".to_string(),
+                enabled: true,
+                output_type: OutputType::Sacn,
+                transport: LightingTransport {
+                    priority: led.priority,
+                    ..LightingTransport::default()
+                },
+                segments: Vec::new(),
+                led_map: true,
+                ..LightingOutput::default()
+            });
+        }
         for output in &mut self.lighting_outputs {
             output.migrate_legacy_segment();
         }
@@ -926,6 +1038,13 @@ pub struct LightingOutput {
     /// Use [`LightingOutput::segments`] instead.
     #[serde(default, rename = "segment")]
     pub legacy_segment: Option<LightingSegment>,
+    /// The 3D rig, when this device sends it: merged with the segments into
+    /// one stream, so they can share universes.
+    #[serde(default)]
+    pub spatial: Option<SpatialPatch>,
+    /// Whether this device sends the LED surface, at its map's own addresses.
+    #[serde(default)]
+    pub led_map: bool,
     /// Runtime sampler id for this output. Not serialized; rebuilt by reconcile.
     #[cfg(feature = "projection")]
     #[serde(skip)]
@@ -940,7 +1059,8 @@ impl LightingOutput {
         {
             self.segments.push(seg);
         }
-        if self.segments.is_empty() {
+        // A device carrying the rig or the LED map may have no segments.
+        if self.segments.is_empty() && self.spatial.is_none() && !self.led_map {
             self.segments.push(LightingSegment::default());
         }
     }
@@ -956,6 +1076,8 @@ impl Default for LightingOutput {
             gamma: default_gamma(),
             segments: vec![LightingSegment::default()],
             legacy_segment: None,
+            spatial: None,
+            led_map: false,
             #[cfg(feature = "projection")]
             sampler_id: None,
         }
@@ -1116,6 +1238,119 @@ pub fn lighting_segment_spans(
         }
     }
     spans
+}
+
+/// The channels a lighting device's enabled segments take.
+pub fn device_segment_spans(
+    output: &LightingOutput,
+    profiles: &[FixtureProfile],
+) -> Vec<rustjay_lighting::PatchSpan> {
+    output
+        .segments
+        .iter()
+        .filter(|s| s.enabled)
+        .flat_map(|seg| {
+            let profile = profiles.iter().find(|p| p.id == seg.profile);
+            lighting_segment_spans(
+                &output.output_type,
+                output.name.clone(),
+                seg.name.clone(),
+                seg.start_universe,
+                seg.start_channel,
+                profile.map(|p| p.channels.len()).unwrap_or(3),
+                seg.grid[0] as usize * seg.grid[1] as usize,
+            )
+        })
+        .collect()
+}
+
+/// The channels an LED map's LEDs take, at their own addresses. Neighbours on
+/// consecutive channels join into one span, so a strip is a span a universe.
+pub fn led_map_spans(
+    map: &rustjay_ledmap::LedMap,
+    owner: &str,
+) -> Vec<rustjay_lighting::PatchSpan> {
+    let mut spans: Vec<rustjay_lighting::PatchSpan> = Vec::new();
+    for led in &map.leds {
+        // The sampler writes only these letters, and nothing past ch 512.
+        let count = led.order.chars().filter(|c| "RGBW".contains(c.to_ascii_uppercase())).count();
+        let start = led.channel.max(1);
+        if count == 0 || start > 512 {
+            continue;
+        }
+        let end = (start as usize + count - 1).min(512) as u16;
+        match spans.last_mut() {
+            Some(last) if last.universe == led.universe && last.end + 1 == start => last.end = end,
+            _ => spans.push(rustjay_lighting::PatchSpan {
+                owner: owner.to_string(),
+                detail: "LED map".to_string(),
+                universe: led.universe,
+                start,
+                end,
+            }),
+        }
+    }
+    spans
+}
+
+/// Write `src`'s channels in `spans` over `frame`, a lighting device's, so
+/// the device's own channels stay as they are.
+pub fn overlay(
+    frame: &mut rustjay_lighting::DmxFrame,
+    src: &rustjay_lighting::DmxFrame,
+    spans: &[rustjay_lighting::PatchSpan],
+) {
+    for span in spans {
+        let Some(data) = src.get(span.universe) else {
+            continue;
+        };
+        let channels = span.start as usize - 1..span.end as usize;
+        frame.universe_mut(span.universe)[channels.clone()].copy_from_slice(&data[channels]);
+    }
+}
+
+/// Where a lighting device sends, as far as two devices can collide: its
+/// protocol, and its unicast address (blank, or anything that is not an
+/// address, sends to the protocol's broadcast or multicast).
+pub fn lighting_destination(output: &LightingOutput) -> (OutputType, String) {
+    let ip = output.transport.dest_ip.trim();
+    let ip = if ip.parse::<std::net::Ipv4Addr>().is_ok() { ip } else { "" };
+    (output.output_type.clone(), ip.to_string())
+}
+
+/// Patch problems across the lighting devices, worded for the OUTPUT tab.
+/// `devices` are (name, destination, patched spans). Inside a device, two
+/// things on one channel. Between devices sending to the same destination,
+/// any shared universe: each sends the whole universe, so they flicker.
+// ponytail: a broadcast and a unicast to a node on the same network collide
+// too, and so may Art-Net and sACN on one node; add when that bites.
+pub fn patch_warnings(
+    devices: &[(String, (OutputType, String), Vec<rustjay_lighting::PatchSpan>)],
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for (name, _, spans) in devices {
+        for o in rustjay_lighting::find_overlaps(spans) {
+            warnings.push(format!(
+                "{name}: U{} ch{}–{} is patched to both {} and {}",
+                o.universe, o.start, o.end, o.a.detail, o.b.detail
+            ));
+        }
+    }
+    for (i, (a, to, a_spans)) in devices.iter().enumerate() {
+        for (b, _, b_spans) in devices[i + 1..].iter().filter(|(_, other, _)| other == to) {
+            let shared: std::collections::BTreeSet<u16> = a_spans
+                .iter()
+                .map(|s| s.universe)
+                .filter(|u| b_spans.iter().any(|s| s.universe == *u))
+                .collect();
+            for u in shared {
+                warnings.push(format!(
+                    "U{u}: {a} and {b} both send it to the same place, so it will flicker"
+                ));
+            }
+        }
+    }
+    warnings
 }
 
 /// Re-export lighting vocabulary that is serde-compatible and shared with
@@ -1849,6 +2084,92 @@ impl rustjay_projection::ProjectionStage for DeckPopoutStage {
 mod tests {
     use super::*;
 
+    /// An LED strip packs into one span a universe; overlaying writes only
+    /// the spans, so a device's other channels survive in a shared universe.
+    #[test]
+    fn led_map_spans_join_and_overlay_keeps_other_channels() {
+        let led = |i, universe, channel| rustjay_ledmap::Led {
+            i,
+            u: 0.0,
+            v: 0.0,
+            w: None,
+            universe,
+            channel,
+            order: "GRB".into(),
+            conf: 1.0,
+        };
+        let map = rustjay_ledmap::LedMap {
+            version: rustjay_ledmap::LEDMAP_VERSION,
+            space: rustjay_ledmap::Space::Canvas2d,
+            source: rustjay_ledmap::Source {
+                tool: "test".into(),
+                captured: String::new(),
+                image_wh: [1, 1],
+            },
+            leds: vec![led(0, 1, 1), led(1, 1, 4), led(2, 1, 7), led(3, 2, 1)],
+        };
+        let spans = led_map_spans(&map, "LED");
+        let ranges: Vec<_> = spans.iter().map(|s| (s.universe, s.start, s.end)).collect();
+        assert_eq!(ranges, [(1, 1, 9), (2, 1, 3)]);
+
+        let mut src = rustjay_lighting::DmxFrame::new();
+        src.universe_mut(1)[..9].copy_from_slice(&[7; 9]);
+        src.universe_mut(2)[..3].copy_from_slice(&[8; 3]);
+        let mut frame = rustjay_lighting::DmxFrame::new();
+        frame.universe_mut(1)[9..12].copy_from_slice(&[5, 5, 5]);
+        overlay(&mut frame, &src, &spans);
+        assert_eq!(&frame.get(1).unwrap()[..12], &[7, 7, 7, 7, 7, 7, 7, 7, 7, 5, 5, 5]);
+        assert_eq!(&frame.get(2).unwrap()[..4], &[8, 8, 8, 0]);
+    }
+
+    /// A set saved with the LED output on gets an output that carries the
+    /// strip, at the old priority, and no default segment on it.
+    #[test]
+    fn a_lit_strip_moves_onto_a_lighting_output() {
+        let mut stage: KovvbojStage = serde_json::from_value(serde_json::json!({
+            "surfaces": [], "canvas_size": [1920, 1080], "projectors": [],
+            "headless_outputs": [], "lighting_outputs": [],
+            "led_surface": {"path": "ledmap.json", "quad": [[0,0],[1,0],[1,1],[0,1]],
+                            "enabled": true, "priority": 150}
+        }))
+        .unwrap();
+        stage.migrate_legacy_segments();
+        stage.migrate_legacy_segments();
+        let [led] = stage.lighting_outputs.as_slice() else {
+            panic!("one output, got {}", stage.lighting_outputs.len());
+        };
+        assert!(led.led_map && led.enabled && led.segments.is_empty());
+        assert_eq!((led.output_type.clone(), led.transport.priority), (OutputType::Sacn, 150));
+        assert!(!stage.led_surface.unwrap().enabled);
+    }
+
+    /// Inside a device, a shared channel is flagged; between devices, a shared
+    /// universe is flagged only when they send to the same place.
+    #[test]
+    fn patch_warnings_flag_shared_channels_and_shared_universes() {
+        let span = |detail: &str, universe, start, end| rustjay_lighting::PatchSpan {
+            owner: String::new(),
+            detail: detail.into(),
+            universe,
+            start,
+            end,
+        };
+        let broadcast = (OutputType::ArtNet, String::new());
+        let node = (OutputType::ArtNet, "10.0.0.7".to_string());
+        let warnings = patch_warnings(&[
+            ("A".into(), broadcast.clone(), vec![span("Truss", 1, 1, 90), span("3D LED_00", 1, 80, 170)]),
+            ("B".into(), broadcast, vec![span("Floor", 1, 300, 400)]),
+            ("C".into(), node, vec![span("Wall", 1, 1, 90)]),
+        ]);
+        assert_eq!(
+            warnings,
+            [
+                "A: U1 ch80–90 is patched to both Truss and 3D LED_00",
+                "U1: A and B both send it to the same place, so it will flicker",
+            ]
+        );
+    }
+
     /// A circle is round in pixels, not in normalized space. On a 16:9 canvas
     /// its bounding box must therefore be square in pixels — the version that
     /// used `radius` directly on both axes made it 56% as tall as it was wide,
@@ -1872,6 +2193,21 @@ mod tests {
         assert_eq!(spans.len(), 2);
         assert_eq!((spans[0].universe, spans[0].start, spans[0].end), (0, 510, 512));
         assert_eq!((spans[1].universe, spans[1].start, spans[1].end), (1, 1, 3));
+    }
+
+    /// The default orbit puts the camera where the scene's own starts, and
+    /// orbiting keeps it at its distance from the target.
+    #[test]
+    fn orbit_camera_starts_at_the_scene_camera_and_keeps_its_distance() {
+        let cam = OrbitCamera::default();
+        let eye = cam.eye();
+        for (got, want) in eye.iter().zip([5.0, 4.0, 7.0]) {
+            assert!((got - want).abs() < 1e-4, "default eye {eye:?}");
+        }
+        let turned = OrbitCamera { yaw: 2.0, pitch: -0.3, target: [1.0, 2.0, 3.0], ..cam };
+        let e = turned.eye();
+        let d = ((e[0] - 1.0).powi(2) + (e[1] - 2.0).powi(2) + (e[2] - 3.0).powi(2)).sqrt();
+        assert!((d - cam.distance).abs() < 1e-4, "distance {d} vs {}", cam.distance);
     }
 
     fn stage_with(n: usize) -> KovvbojStage {

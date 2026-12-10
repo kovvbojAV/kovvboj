@@ -140,29 +140,36 @@ pub enum StageLayer {
     /// raster pipeline. What it shares with the other two is only *where it
     /// points*, which is what the canvas is for.
     Lasers,
+    /// The 3D rig: LED fixtures placed in space, taking their colour from a
+    /// source projected through it. Offered with the `spatial` feature.
+    Spatial,
 }
 
 // Only the projection build draws the layer tabs.
 #[cfg(feature = "projection")]
 impl StageLayer {
-    // A slice rather than a fixed array: whether LASERS is offered depends on
-    // the `laser` feature, and the variant exists either way so the match arms
-    // below need no cfg of their own.
-    #[cfg(feature = "laser")]
-    const ALL: &'static [(Self, &'static str)] = &[
-        (Self::Surfaces, "SURFACES"),
-        (Self::Lighting, "LIGHTING"),
-        (Self::Lasers, "LASERS"),
-    ];
-    #[cfg(not(feature = "laser"))]
-    const ALL: &'static [(Self, &'static str)] =
-        &[(Self::Surfaces, "SURFACES"), (Self::Lighting, "LIGHTING")];
+    /// The layers this build offers, in tab order. Every variant exists either
+    /// way, so the match arms below need no cfg of their own.
+    fn all() -> Vec<(Self, &'static str)> {
+        let mut layers = vec![(Self::Surfaces, "SURFACES"), (Self::Lighting, "LIGHTING")];
+        if cfg!(feature = "laser") {
+            layers.push((Self::Lasers, "LASERS"));
+        }
+        if cfg!(feature = "spatial") {
+            layers.push((Self::Spatial, "3D"));
+        }
+        layers
+    }
 }
 
 /// Stage tab — 2D surface editor, warp handles, import.
 pub struct StageTab {
     #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
     import_path: String,
+    /// The 3D layer's model path as typed; Load applies it, so a half-typed
+    /// path does not rebuild the rig on every keystroke. Seeded from the stage.
+    #[cfg(feature = "spatial")]
+    spatial_path: Option<String>,
     /// Canvas zoom factor relative to fit-to-panel. `1.0` = the canvas exactly
     /// fits the available area; larger values enlarge the canvas (pixel-perfect
     /// editing) and pan via a scroll area. Only meaningful in edit mode.
@@ -208,6 +215,8 @@ impl StageTab {
         Self {
             #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
             import_path: String::new(),
+            #[cfg(feature = "spatial")]
+            spatial_path: None,
             #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
             canvas_zoom: 1.0,
             #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
@@ -4280,6 +4289,11 @@ mod egui_impl {
                             ui.label(egui::RichText::new("Geometry").heading())
                                 .on_hover_text("Properties of the selected surface");
                         }
+                        StageLayer::Spatial => {
+                            ui.label(egui::RichText::new("3D").heading()).on_hover_text(
+                                "What the rig samples. Its DMX goes out with the OUTPUT lighting device that carries it.",
+                            );
+                        }
                     }
                     egui::ScrollArea::vertical()
                         .id_salt("stage_inspector_scroll")
@@ -4299,6 +4313,12 @@ mod egui_impl {
                                 }
                                 #[cfg(not(feature = "laser"))]
                                 ui.label("Laser decks need the `laser` feature.");
+                            }
+                            StageLayer::Spatial => {
+                                #[cfg(feature = "spatial")]
+                                draw_spatial_inspector(ui, state);
+                                #[cfg(not(feature = "spatial"))]
+                                ui.label("3D rigs need the `spatial` feature.");
                             }
                             StageLayer::Surfaces => {
                                 draw_surface_properties(ui, state);
@@ -4526,6 +4546,8 @@ mod egui_impl {
             let canvas_zoom = &mut self.canvas_zoom;
             let edit_mode = &mut self.edit_mode;
             let layer = &mut self.layer;
+            #[cfg(feature = "spatial")]
+            let spatial_path = &mut self.spatial_path;
             let self_drag_surface_slot = &mut self.drag_surface;
             let self_drag_led_slot = &mut self.drag_led;
             let self_drag_laser_slot = &mut self.drag_laser;
@@ -4545,7 +4567,7 @@ mod egui_impl {
             // One canvas, one live layer. The inactive layer stays drawn so you
             // can place against it, but does not respond to clicks.
             ui.horizontal(|ui| {
-                for &(l, label) in StageLayer::ALL {
+                for (l, label) in StageLayer::all() {
                     let text = egui::RichText::new(label).size(13.0);
                     if ui.selectable_label(*layer == l, text).clicked() {
                         *layer = l;
@@ -4568,6 +4590,14 @@ mod egui_impl {
                 Rect::from_min_max(body.min, Pos2::new(body.min.x + LIST_W, body.max.y));
             let canvas_area =
                 Rect::from_min_max(Pos2::new(body.min.x + LIST_W + 8.0, body.min.y), body.max);
+
+            // The 3D layer has a canvas of its own: a camera on the rig, not
+            // the 2D stage.
+            if *layer == StageLayer::Spatial {
+                #[cfg(feature = "spatial")]
+                draw_spatial_layer(ui, state, spatial_path, list_rect, canvas_area);
+                return;
+            }
 
             // Left panel: the active layer's list.
             ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
@@ -6006,6 +6036,214 @@ mod egui_impl {
     // Lighting patch — rendered on the Stage tab's LIGHTING layer.
     // ─────────────────────────────────────────────────────────────────────────
 
+    /// STAGE's 3D layer: the rig's fixtures on the left, a camera on it in the
+    /// canvas. Drag to orbit, scroll to zoom, double-click to reset.
+    #[cfg(feature = "spatial")]
+    fn draw_spatial_layer(
+        ui: &mut egui::Ui,
+        state: &mut KovvbojAppState,
+        path: &mut Option<String>,
+        list_rect: egui::Rect,
+        canvas_area: egui::Rect,
+    ) {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(list_rect.width());
+                ui.label(egui::RichText::new("Rig").strong());
+                ui.separator();
+                let path = path.get_or_insert_with(|| state.stage.spatial.model_path.clone());
+                ui.add(
+                    egui::TextEdit::singleline(path)
+                        .hint_text("rig.gltf")
+                        .desired_width(f32::INFINITY),
+                )
+                .on_hover_text(
+                    "A glTF whose LED_* nodes are the fixtures, and whose SURFACE_<name> \
+                     meshes show the STAGE surface called <name>",
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Browse…").clicked()
+                        && let Some(picked) = rfd::FileDialog::new()
+                            .add_filter("glTF", &["gltf", "glb"])
+                            .pick_file()
+                    {
+                        *path = picked.display().to_string();
+                    }
+                    if ui.button("Load").clicked() {
+                        state.stage.spatial.model_path = path.trim().to_string();
+                        state.save_workspace();
+                    }
+                });
+                if let Some(error) = &state.spatial.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                for name in &state.spatial.surfaces {
+                    let text = egui::RichText::new(format!("Surface {name}")).size(11.0);
+                    match state.stage.surfaces.iter().find(|s| &s.name == name) {
+                        Some(s) => {
+                            ui.label(text).on_hover_text(format!("Shows {}", s.source.label()));
+                        }
+                        None => {
+                            ui.label(text.weak()).on_hover_text(format!(
+                                "Blank: no STAGE surface is called {name}"
+                            ));
+                        }
+                    }
+                }
+                let rows = &state.spatial.fixtures;
+                if !rows.is_empty() {
+                    let pixels: usize = rows.iter().map(|r| r.pixels).sum();
+                    let sender = state.stage.lighting_outputs.iter().find(|o| o.spatial.is_some());
+                    let sent = match sender {
+                        Some(o) => format!("sent by {}", o.name),
+                        None => "not sent · add it to a lighting output in OUTPUT".to_string(),
+                    };
+                    ui.label(
+                        egui::RichText::new(format!("{} fixtures · {pixels} pixels · {sent}", rows.len()))
+                            .size(11.0)
+                            .weak(),
+                    );
+                    egui::ScrollArea::vertical().id_salt("rig_fixtures").show(ui, |ui| {
+                        for r in rows {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} · {} px · U{} ch{}",
+                                    r.name, r.pixels, r.universe, r.channel
+                                ))
+                                .size(11.0),
+                            );
+                        }
+                    });
+                }
+            });
+        });
+
+        let aspect = crate::spatial::VIEW_ASPECT;
+        let mut size = egui::vec2(canvas_area.width(), canvas_area.width() / aspect);
+        if size.y > canvas_area.height() {
+            size = egui::vec2(canvas_area.height() * aspect, canvas_area.height());
+        }
+        let rect = egui::Rect::from_center_size(canvas_area.center(), size);
+        let resp = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
+        match state.spatial.view_id {
+            Some(id) if state.spatial.is_loaded() => {
+                ui.painter().image(
+                    id,
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                // A live view: it moves with the show, not only with input.
+                ui.ctx().request_repaint();
+            }
+            _ => {
+                let text = if state.spatial.is_loaded() {
+                    "Starting the 3D view…"
+                } else {
+                    "Load a glTF rig to see it here"
+                };
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional(14.0),
+                    ui.visuals().weak_text_color(),
+                );
+            }
+        }
+        let camera = &mut state.stage.spatial.camera;
+        if resp.dragged() {
+            let d = resp.drag_delta();
+            camera.yaw -= d.x * 0.01;
+            camera.pitch = (camera.pitch + d.y * 0.01).clamp(-1.4, 1.4);
+        }
+        if resp.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                camera.distance = (camera.distance * (-scroll * 0.002).exp()).clamp(0.5, 200.0);
+            }
+        }
+        if resp.double_clicked() {
+            *camera = crate::stage::OrbitCamera::default();
+        }
+        resp.on_hover_text("Drag to orbit · scroll to zoom · double-click to reset");
+    }
+
+    /// The 3D layer's inspector: what the rig samples, and its pixel marks.
+    #[cfg(feature = "spatial")]
+    fn draw_spatial_inspector(ui: &mut egui::Ui, state: &mut KovvbojAppState) {
+        use crate::stage::SpatialSource;
+        let layers: Vec<(String, String)> = state
+            .mixer
+            .try_lock()
+            .map(|m| m.channels.iter().map(|c| (c.uuid.clone(), c.name.clone())).collect())
+            .unwrap_or_default();
+        let surfaces: Vec<(String, String)> = state
+            .stage
+            .surfaces
+            .iter()
+            .map(|s| (s.uuid.clone(), s.name.clone()))
+            .collect();
+        let name = |source: &SpatialSource| match source {
+            SpatialSource::Master => "Master".to_string(),
+            SpatialSource::Deck(0) => "Deck A".to_string(),
+            SpatialSource::Deck(_) => "Deck B".to_string(),
+            SpatialSource::Layer(uuid) => layers
+                .iter()
+                .find(|(id, _)| id == uuid)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| "a layer that is gone".to_string()),
+            SpatialSource::Surface(uuid) => surfaces
+                .iter()
+                .find(|(id, _)| id == uuid)
+                .map(|(_, n)| format!("Surface {n}"))
+                .unwrap_or_else(|| "a surface that is gone".to_string()),
+        };
+        let config = &mut state.stage.spatial;
+        let mut dirty = false;
+        ui.horizontal(|ui| {
+            let label = ui.label("Source");
+            egui::ComboBox::from_id_salt("spatial_source")
+                .selected_text(name(&config.source))
+                .show_ui(ui, |ui| {
+                    let choices = [
+                        SpatialSource::Master,
+                        SpatialSource::Deck(0),
+                        SpatialSource::Deck(1),
+                    ]
+                    .into_iter()
+                    .chain(layers.iter().map(|(uuid, _)| SpatialSource::Layer(uuid.clone())))
+                    .chain(surfaces.iter().map(|(uuid, _)| SpatialSource::Surface(uuid.clone())));
+                    for choice in choices {
+                        let text = name(&choice);
+                        if ui.selectable_label(config.source == choice, text).clicked() {
+                            config.source = choice;
+                            dirty = true;
+                        }
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+            if state.spatial.is_loaded() && !state.spatial.source_live {
+                ui.label(egui::RichText::new("no picture from it yet").size(11.0).weak());
+            }
+        });
+        dirty |= ui.checkbox(&mut config.probe_preview, "Show pixel colours").changed();
+        ui.label(
+            egui::RichText::new(
+                "The source is projected through the rig: each pixel takes the colour \
+                 of the picture where it sits. Its DMX goes out with the OUTPUT \
+                 lighting device that carries it, patched there.",
+            )
+            .size(11.0)
+            .weak(),
+        );
+        if dirty {
+            state.save_workspace();
+        }
+    }
+
     /// Scan-region placement, on the LASERS layer.
     ///
     /// Placement is only a preview: it says where on the video canvas the beam
@@ -6130,7 +6368,7 @@ mod egui_impl {
             }
             ui.label(format!("{} LEDs loaded", led.points.len()));
             ui.label(
-                egui::RichText::new("Turn the strip on, and set its sACN priority, in OUTPUT.")
+                egui::RichText::new("Send it from a lighting output in OUTPUT: + LED map.")
                     .size(11.0)
                     .weak(),
             );
@@ -6608,11 +6846,8 @@ mod egui_impl {
                     super::icons::icon_colored(ui, Icon::Alert, error);
                     ui.label(egui::RichText::new("Patch overlaps").color(error).strong());
                 });
-                for o in &state.lighting_overlap_warnings {
-                    ui.label(format!(
-                        "U{} ch{}–{}: {} / {}",
-                        o.universe, o.start, o.end, o.a.owner, o.b.owner
-                    ));
+                for warning in &state.lighting_overlap_warnings {
+                    ui.label(warning);
                 }
             });
         }
@@ -7637,6 +7872,28 @@ mod egui_impl {
         let mut remove: Option<usize> = None;
         let mut add = false;
         let mut dirty = false;
+        // The 3D rig goes out with one device's stream, so only a device
+        // already carrying it, or any while none does, offers it.
+        #[cfg(feature = "spatial")]
+        let rig_free = state.spatial.is_loaded()
+            && !state.stage.lighting_outputs.iter().any(|o| o.spatial.is_some());
+        #[cfg(feature = "spatial")]
+        let next_free: Vec<u16> = state
+            .stage
+            .lighting_outputs
+            .iter()
+            .map(|o| {
+                crate::stage::device_segment_spans(o, &state.stage.fixture_profiles)
+                    .iter()
+                    .map(|s| s.universe + 1)
+                    .max()
+                    .unwrap_or(u16::from(o.output_type == OutputType::Sacn))
+            })
+            .collect();
+        // Like the rig, the LED map goes out with one device.
+        let led_free = state.stage.led_surface.is_some()
+            && !state.stage.lighting_outputs.iter().any(|o| o.led_map);
+        let led_path = state.stage.led_surface.as_ref().map(|l| l.path.clone());
         let mut flow = CardFlow::new(ui);
         for (i, light) in state.stage.lighting_outputs.iter_mut().enumerate() {
             let running = light
@@ -7672,6 +7929,11 @@ mod egui_impl {
                                     OutputType::Sacn => segment.start_universe.max(1),
                                     _ => segment.start_universe,
                                 };
+                            }
+                            if let Some(rig) = &mut light.spatial
+                                && light.output_type == OutputType::Sacn
+                            {
+                                rig.start_universe = rig.start_universe.max(1);
                             }
                             dirty = true;
                         }
@@ -7732,6 +7994,83 @@ mod egui_impl {
                         .size(11.0)
                         .weak(),
                     );
+                    if light.led_map {
+                        ui.horizontal(|ui| {
+                            ui.label("LED map");
+                            let universes = match &state.led_map {
+                                Some((_, Some((_, spans)))) => {
+                                    let lo = spans.iter().map(|s| s.universe).min();
+                                    let hi = spans.iter().map(|s| s.universe).max();
+                                    match (lo, hi) {
+                                        (Some(lo), Some(hi)) if lo == hi => format!("U{lo}"),
+                                        (Some(lo), Some(hi)) => format!("U{lo}–U{hi}"),
+                                        _ => "no LEDs".to_string(),
+                                    }
+                                }
+                                Some((_, None)) => "map won't load".to_string(),
+                                None => "loading…".to_string(),
+                            };
+                            ui.label(egui::RichText::new(universes).size(11.0).weak());
+                            if icon_button(ui, Icon::X, "Stop sending the LED map here").clicked() {
+                                light.led_map = false;
+                                dirty = true;
+                            }
+                        });
+                        if let Some(path) = &led_path {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{path} · each LED at its map's address · placed in STAGE → Lighting"
+                                ))
+                                .size(11.0)
+                                .weak(),
+                            );
+                        }
+                    } else if led_free && ui.button("+ LED map").clicked() {
+                        light.led_map = true;
+                        dirty = true;
+                    }
+                    #[cfg(feature = "spatial")]
+                    {
+                        let mut drop_rig = false;
+                        if let Some(rig) = &mut light.spatial {
+                            let lowest = u16::from(light.output_type == OutputType::Sacn);
+                            ui.horizontal(|ui| {
+                                ui.label("3D rig from");
+                                let label = ui.label("U");
+                                dirty |= ui
+                                    .add(egui::DragValue::new(&mut rig.start_universe).range(lowest..=32767))
+                                    .labelled_by(label.id)
+                                    .changed();
+                                let label = ui.label("ch");
+                                dirty |= ui
+                                    .add(egui::DragValue::new(&mut rig.start_channel).range(1..=512))
+                                    .labelled_by(label.id)
+                                    .changed();
+                                drop_rig = icon_button(ui, Icon::X, "Stop sending the 3D rig here").clicked();
+                            });
+                            let rows = &state.spatial.fixtures;
+                            let last = rows.iter().map(|f| f.universe).max();
+                            let text = match last {
+                                Some(last) => format!(
+                                    "{} fixtures · {} px · through U{last} · rig in STAGE → 3D",
+                                    rows.len(),
+                                    rows.iter().map(|f| f.pixels).sum::<usize>()
+                                ),
+                                None => "No rig loaded · load one in STAGE → 3D".to_string(),
+                            };
+                            ui.label(egui::RichText::new(text).size(11.0).weak());
+                        } else if rig_free && ui.button("+ 3D rig").clicked() {
+                            light.spatial = Some(crate::stage::SpatialPatch {
+                                start_universe: next_free[i],
+                                start_channel: 1,
+                            });
+                            dirty = true;
+                        }
+                        if drop_rig {
+                            light.spatial = None;
+                            dirty = true;
+                        }
+                    }
                     // Activity meters
                     if let Some(sampler_id) = light.sampler_id
                         && let Some(frame) = state.lighting_last_frames.get(&sampler_id)
@@ -7756,36 +8095,6 @@ mod egui_impl {
                     }
                 });
             }));
-        }
-
-        // The LED strip exists once it has a map, which is loaded and placed
-        // in STAGE; here it is only switched on.
-        if let Some(led) = state.stage.led_surface.as_mut() {
-            flow.item(ui, CARD_OUTER, |ui| {
-                output_card(ui, "LED", |ui| {
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut led.enabled, "Drive sACN output");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let (label, pill) = output_status(led.enabled, state.led_live, false);
-                            status_pill(ui, label, pill);
-                        });
-                    });
-                    egui::Grid::new("led_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                        let label = ui.label("priority");
-                        ui.add(egui::Slider::new(&mut led.priority, 0..=200))
-                            .labelled_by(label.id);
-                        ui.end_row();
-                    });
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} LEDs · map and placement in STAGE → Lighting",
-                            led.points.len()
-                        ))
-                        .size(11.0)
-                        .weak(),
-                    );
-                });
-            });
         }
 
         flow.item(ui, 120.0, |ui| add = ui.button("+ Lighting").clicked());
