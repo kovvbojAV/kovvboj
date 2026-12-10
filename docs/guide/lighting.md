@@ -21,7 +21,7 @@ carry segments, the LED strip and the 3D rig together. Where the lights sit,
 and how they're patched, is in **STAGE → LIGHTING**, next to the canvas they
 sample.
 
-![STAGE → LIGHTING: an LED surface on the left, and below the canvas a lighting output of type sACN with one segment.](img/lighting.png)
+![STAGE → LIGHTING: the LED surface's map file on the left, its 20 LEDs placed in a green quad on the canvas above a segment's region, and below the canvas an Art-Net lighting output with one segment.](img/lighting.png)
 
 ## Lighting outputs and segments
 
@@ -151,6 +151,8 @@ inspector and nudge it: **move** x, y and z (metres), **yaw** and **pitch**
 (degrees, about the projector itself), and **lens** (degrees added to its
 field of view). **Reset to the model** puts it back. A projector keeps
 drawing for the 3D view even while its window is hidden behind others.
+
+![STAGE → 3D: the rig list with its surface, projector and bars' addresses on the left, the cube of LED bars in the 3D view with the master on its backdrop, and below, the source and the rig's colour trims.](img/stage-3d.png)
 
 The rig's DMX goes out with a lighting output. On the output's card in
 **OUTPUT**, click **+ 3D rig**, set where it starts (**U** and **ch**), and
