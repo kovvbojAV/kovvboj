@@ -5124,7 +5124,7 @@ dependencies = [
 [[package]]
 name = "nokhwa-bindings-macos"
 version = "0.2.4"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "block2 0.6.2",
  "core-foundation 0.10.1",
@@ -6718,7 +6718,7 @@ dependencies = [
 [[package]]
 name = "rustjay-api"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "axum",
@@ -6738,7 +6738,7 @@ dependencies = [
 [[package]]
 name = "rustjay-audio"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "cpal",
@@ -6752,7 +6752,7 @@ dependencies = [
 [[package]]
 name = "rustjay-control"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "axum",
@@ -6769,7 +6769,7 @@ dependencies = [
 [[package]]
 name = "rustjay-core"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "bytemuck",
  "log",
@@ -6782,7 +6782,7 @@ dependencies = [
 [[package]]
 name = "rustjay-engine"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -6814,7 +6814,7 @@ dependencies = [
 [[package]]
 name = "rustjay-gui"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -6839,7 +6839,7 @@ dependencies = [
 [[package]]
 name = "rustjay-imgui-wgpu"
 version = "0.28.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "bytemuck",
  "imgui",
@@ -6851,7 +6851,7 @@ dependencies = [
 [[package]]
 name = "rustjay-io"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -6882,7 +6882,7 @@ dependencies = [
 [[package]]
 name = "rustjay-isf"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -6900,7 +6900,7 @@ dependencies = [
 [[package]]
 name = "rustjay-laser"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "laser-dac",
@@ -6913,7 +6913,7 @@ dependencies = [
 [[package]]
 name = "rustjay-ledmap"
 version = "0.1.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "log",
@@ -6925,7 +6925,7 @@ dependencies = [
 [[package]]
 name = "rustjay-lighting"
 version = "0.1.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "crossbeam",
  "flate2",
@@ -6937,7 +6937,7 @@ dependencies = [
 [[package]]
 name = "rustjay-mixer"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "bytemuck",
  "log",
@@ -6953,7 +6953,7 @@ dependencies = [
 [[package]]
 name = "rustjay-presets"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "dirs",
@@ -6979,7 +6979,7 @@ dependencies = [
 [[package]]
 name = "rustjay-projection"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -6999,7 +6999,7 @@ dependencies = [
 [[package]]
 name = "rustjay-render"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -7017,7 +7017,7 @@ dependencies = [
 [[package]]
 name = "rustjay-spatial"
 version = "0.1.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "anyhow",
  "bevy",
@@ -7034,7 +7034,7 @@ dependencies = [
 [[package]]
 name = "rustjay-sync"
 version = "0.2.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "log",
  "rustjay-core",
@@ -8933,7 +8933,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.0"
-source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=e440c45a62325d06e58a46cbb7d49ce81384d7e0#e440c45a62325d06e58a46cbb7d49ce81384d7e0"
+source = "git+https://github.com/BlueJayLouche/rustjay-engine?rev=aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92#aa4b2becdbaefe1b6a918ea10ab6af0a314b6b92"
 dependencies = [
  "android_system_properties",
  "arrayvec",

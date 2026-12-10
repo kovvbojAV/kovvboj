@@ -4549,7 +4549,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                             let mut overlap_spans = Vec::new();
                             #[cfg(feature = "spatial")]
                             if lo.spatial.is_some() {
-                                overlap_spans.extend(state.spatial.spans(&lo.name));
+                                overlap_spans.extend(state.spatial.spans(&lo.name, &lo.output_type));
                             }
                             if lo.led_map
                                 && let Some((_, Some((_, spans)))) = &state.led_map
@@ -4668,8 +4668,13 @@ impl EffectPlugin for KovvbojRootPlugin {
                                     crate::stage::overlay(&mut frame, led, spans);
                                 }
                                 #[cfg(feature = "spatial")]
-                                if lo.spatial.is_some() {
-                                    state.spatial.overlay(&mut frame);
+                                if let Some(rig) = &lo.spatial
+                                    && let Some(profile) = profiles
+                                        .iter()
+                                        .find(|p| p.id == rig.profile)
+                                        .or(profiles.first())
+                                {
+                                    state.spatial.write_dmx(&mut frame, profile, lo.gamma);
                                 }
                                 state.lighting_last_frames.insert(sampler_id, frame.clone());
                                 if let Some(sender) = state.lighting_senders.get(&sampler_id) {
