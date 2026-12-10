@@ -900,7 +900,7 @@ impl KovvbojShell {
                         ui.add_enabled(
                             false,
                             egui::Label::new(
-                                egui::RichText::new(workspace_label(&dir)).monospace().size(11.0),
+                                egui::RichText::new(workspace_label(&dir)).size(11.0),
                             ),
                         );
                         ui.separator();
@@ -1150,13 +1150,13 @@ impl KovvbojShell {
                         .map(|j| j.label())
                     {
                         ui.add_space(10.0);
-                        ui.label(egui::RichText::new(text).size(11.0).monospace().color(amber()));
+                        ui.label(egui::RichText::new(text).size(11.0).color(amber()));
                     }
 
                     if let Some(job) = busy.lock().ok().and_then(|b| b.clone()) {
                         ui.add_space(10.0);
                         ui.label(
-                            egui::RichText::new(job).size(11.0).monospace().color(amber()),
+                            egui::RichText::new(job).size(11.0).color(amber()),
                         );
                     }
 
@@ -1177,7 +1177,6 @@ impl KovvbojShell {
                         if ui
                             .button(
                                 egui::RichText::new("MIDI")
-                                    .monospace()
                                     .size(11.0)
                                     .color(if midi_map { amber() } else { ink_3() }),
                             )
@@ -1196,7 +1195,6 @@ impl KovvbojShell {
                         if ui
                             .button(
                                 egui::RichText::new("MOD")
-                                    .monospace()
                                     .size(11.0)
                                     .color(if mod_map { amber() } else { ink_3() }),
                             )
@@ -1213,7 +1211,6 @@ impl KovvbojShell {
                         if ui
                             .button(
                                 egui::RichText::new("OSC")
-                                    .monospace()
                                     .size(11.0)
                                     .color(if osc_map { amber() } else { ink_3() }),
                             )
@@ -1242,7 +1239,6 @@ impl KovvbojShell {
                                 .add(
                                     egui::Button::new(
                                         egui::RichText::new("BLACKOUT")
-                                            .monospace()
                                             .size(11.0)
                                             .strong()
                                             .color(egui::Color32::WHITE),
@@ -1259,7 +1255,6 @@ impl KovvbojShell {
                             .selectable_label(
                                 recording,
                                 egui::RichText::new("● REC")
-                                    .monospace()
                                     .size(11.0)
                                     .color(if recording { alert() } else { ink_3() }),
                             )
@@ -1588,7 +1583,6 @@ impl KovvbojShell {
                     selected,
                     egui::RichText::new(label)
                         .strong()
-                        .monospace()
                         .color(rustjay_gui::egui_theme::colors::ink_4()),
                 )
                 .on_hover_text("Select the deck — edit it in the inspector, add effects from the library")
@@ -1707,11 +1701,11 @@ impl KovvbojShell {
         ];
         ui.scope_builder(egui::UiBuilder::new().max_rect(middle), |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("A").strong().monospace());
+                ui.label(egui::RichText::new("A").strong());
                 // B goes in first, right-to-left, so the fader takes exactly
                 // the span between the two letters.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new("B").strong().monospace());
+                    ui.label(egui::RichText::new("B").strong());
                     // `slider_width`, not `add_sized`: a Slider ignores the
                     // size it is handed, so this sat at the theme's 200pt.
                     ui.spacing_mut().slider_width = ui.available_width().max(40.0);
@@ -1796,7 +1790,7 @@ impl KovvbojShell {
                         .get_param_base(crate::TAKE_SECONDS)
                         .unwrap_or(1.0);
                     if ui
-                        .button(egui::RichText::new("TAKE").strong().monospace())
+                        .button(egui::RichText::new("TAKE").strong())
                         .on_hover_text("Crossfade to the other deck (⌘T)")
                         .clicked()
                         && let Ok(mut m) = state.mixer.lock()

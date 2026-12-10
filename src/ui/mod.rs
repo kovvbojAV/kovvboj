@@ -557,7 +557,6 @@ mod egui_impl {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default(),
                 )
-                .monospace()
                 .size(10.0)
                 .color(rustjay_gui::egui_theme::colors::ink_3()),
             )
@@ -610,7 +609,7 @@ mod egui_impl {
         };
         let resp = ui.add_sized(
             [ui.available_width(), 26.0],
-            egui::Button::new(egui::RichText::new(label).monospace()),
+            egui::Button::new(egui::RichText::new(label)),
         );
         match mode {
             // Momentary: the press starts it, and the source decides what the
@@ -1047,7 +1046,9 @@ mod egui_impl {
         use rustjay_gui::egui_theme::colors::*;
 
         let pad = egui::vec2(8.0, 4.0);
-        let font = egui::FontId::monospace(11.0);
+        // The words' family at chip size: monospace in the HUD presets,
+        // Figtree in the proportional ones.
+        let font = egui::FontId::new(11.0, egui::TextStyle::Body.resolve(ui.style()).family);
         let galley = ui.painter().layout_no_wrap(
             label.to_string(),
             font.clone(),
@@ -1595,7 +1596,7 @@ mod egui_impl {
             // through on its way out. Per-layer opacity and blend live on the
             // layer rows — repeating them here was the old channel model.
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("MASTER").strong().monospace());
+                ui.label(egui::RichText::new("MASTER").strong());
                 ui.add_space(8.0);
                 param_slider(ui, engine, super::MASTER_DIM, "Dim", 0.0, 1.0);
             });
@@ -1840,8 +1841,7 @@ mod egui_impl {
                         .add(
                             egui::TextEdit::singleline(&mut draft)
                                 .id(id)
-                                .desired_width(f32::INFINITY)
-                                .font(egui::TextStyle::Monospace),
+                                .desired_width(f32::INFINITY),
                         )
                         .on_hover_text("Layer name");
                     ui.data_mut(|d| d.insert_temp(id, draft.clone()));
@@ -1852,7 +1852,7 @@ mod egui_impl {
                 })
             }
             _ => {
-                ui.label(egui::RichText::new(&heading).strong().monospace());
+                ui.label(egui::RichText::new(&heading).strong());
                 None
             }
         };
@@ -1877,7 +1877,7 @@ mod egui_impl {
             state.params_dirty_request = true;
         }
         #[cfg(not(feature = "mixer"))]
-        ui.label(egui::RichText::new(&heading).strong().monospace());
+        ui.label(egui::RichText::new(&heading).strong());
         ui.separator();
 
         // Save the whole layer — source, chain, mix settings and every
@@ -2005,7 +2005,6 @@ mod egui_impl {
             }
             ui.label(
                 egui::RichText::new(format!("{kind:?}"))
-                    .monospace()
                     .color(rustjay_gui::egui_theme::colors::ink_3()),
             );
             if kind == crate::sources::SourceKind::Video
@@ -2098,7 +2097,7 @@ mod egui_impl {
 
     /// What the inspector shows when nothing is selected.
     fn master_summary(ui: &mut egui::Ui, engine: &mut EngineState) {
-        ui.label(egui::RichText::new("MASTER").strong().monospace());
+        ui.label(egui::RichText::new("MASTER").strong());
         ui.separator();
         param_slider(ui, engine, super::MASTER_DIM, "Dimmer", 0.0, 1.0);
         ui.add_space(6.0);
@@ -2182,7 +2181,7 @@ mod egui_impl {
                         .add(
                             egui::Button::selectable(
                                 selected,
-                                egui::RichText::new(format!("⛶ {name}")).strong().monospace(),
+                                egui::RichText::new(format!("⛶ {name}")).strong(),
                             )
                             .truncate(),
                         )
@@ -2413,7 +2412,6 @@ mod egui_impl {
                         ui.add_space(6.0);
                         ui.label(
                             egui::RichText::new("NOT ON A DECK — ignores the crossfader")
-                                .monospace()
                                 .size(10.0)
                                 .color(rustjay_gui::egui_theme::colors::ink_3()),
                         );
@@ -3552,7 +3550,6 @@ mod egui_impl {
                                 .add(
                                     egui::Button::new(
                                         egui::RichText::new(format!("{arrow} {text}"))
-                                            .monospace()
                                             .size(10.0)
                                             .color(rustjay_gui::egui_theme::colors::ink_3()),
                                     )
@@ -3569,7 +3566,6 @@ mod egui_impl {
                                 |ui| {
                                     ui.label(
                                         egui::RichText::new(hint)
-                                            .monospace()
                                             .size(9.0)
                                             .color(rustjay_gui::egui_theme::colors::ink_4()),
                                     );
@@ -7445,7 +7441,7 @@ mod egui_impl {
         hud_frame(ui, false, 8.0, |ui| {
             ui.vertical(|ui| {
                 ui.set_width(CARD_W);
-                ui.label(egui::RichText::new(kind).monospace().size(10.0).weak());
+                ui.label(egui::RichText::new(kind).size(10.0).weak());
                 body(ui)
             })
             .inner
@@ -7787,7 +7783,7 @@ mod egui_impl {
     fn rec_button(ui: &mut egui::Ui, recording: &mut bool) {
         let label = if *recording { "⏹ STOP" } else { "⏺ REC" };
         if ui
-            .button(egui::RichText::new(label).monospace())
+            .button(egui::RichText::new(label))
             .on_hover_text(if *recording {
                 "Stop recording"
             } else {
