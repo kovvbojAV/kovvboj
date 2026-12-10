@@ -378,7 +378,7 @@ pub(crate) use egui_impl::draw_inspector;
 #[cfg(all(feature = "mixer", feature = "egui"))]
 mod egui_impl {
     use super::*;
-    use super::icons::{Icon, icon, icon_button};
+    use super::icons::{Icon, icon, icon_button, icon_text_button};
     use crate::KovvbojAppState;
     use rustjay_core::EngineState;
     use rustjay_engine::prelude::*;
@@ -638,14 +638,16 @@ mod egui_impl {
         use crate::sources::TriggerMode as M;
         let playing = engine.get_param_base(playing_key).unwrap_or(1.0) > 0.5;
         let label = match (mode, playing) {
-            (M::Latch, true) => "⏸ PAUSE",
-            (M::Latch, false) => "▶ PLAY",
-            (M::Gate, _) => "▶ HOLD",
-            (M::OneShot, _) => "▶ FIRE",
+            (M::Latch, true) => (Icon::Pause, "PAUSE"),
+            (M::Latch, false) => (Icon::Play, "PLAY"),
+            (M::Gate, _) => (Icon::Play, "HOLD"),
+            (M::OneShot, _) => (Icon::Play, "FIRE"),
         };
-        let resp = ui.add_sized(
-            [ui.available_width(), 26.0],
-            egui::Button::new(egui::RichText::new(label)),
+        let resp = super::icons::icon_text_button(
+            ui,
+            label.0,
+            label.1,
+            egui::vec2(ui.available_width(), 26.0),
         );
         match mode {
             // Momentary: the press starts it, and the source decides what the
@@ -1034,16 +1036,16 @@ mod egui_impl {
     }
 
     /// A one-glyph badge for a source kind, shared by the library and the strip.
-    fn source_icon(kind: crate::sources::SourceKind) -> &'static str {
+    fn source_icon(kind: crate::sources::SourceKind) -> Icon {
         use crate::sources::SourceKind as K;
         match kind {
-            K::Isf | K::SolidColor => "\u{1F3A8}",
-            K::Image => "\u{1F5BC}",
-            K::Video => "\u{1F3AC}",
-            K::Text => "\u{1F1F9}",
-            K::Camera => "\u{1F4F7}",
-            K::Syphon | K::Spout => "\u{1F5A5}",
-            _ => "\u{1F4E1}",
+            K::Isf | K::SolidColor => Icon::Palette,
+            K::Image => Icon::Image,
+            K::Video => Icon::Film,
+            K::Text => Icon::Type,
+            K::Camera => Icon::Camera,
+            K::Syphon | K::Spout => Icon::Monitor,
+            _ => Icon::Radio,
         }
     }
 
@@ -1076,6 +1078,7 @@ mod egui_impl {
         ui: &mut egui::Ui,
         id: egui::Id,
         label: &str,
+        lead: Option<(Icon, &str)>,
         selected: bool,
         enabled: Option<bool>,
     ) -> (egui::Response, bool) {
@@ -1096,16 +1099,24 @@ mod egui_impl {
         );
         // Room for the enable dot when the node can be bypassed.
         let dot_w = if enabled.is_some() { 12.0 } else { 0.0 };
+        // A leading icon, as tall as the text, and a gap before the words.
+        let icon_w = if lead.is_some() { galley.size().y + 4.0 } else { 0.0 };
         let size = egui::vec2(
-            galley.size().x + pad.x * 2.0 + dot_w,
+            galley.size().x + pad.x * 2.0 + dot_w + icon_w,
             galley.size().y + pad.y * 2.0,
         );
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
         // The label is painted as a galley, so without this the chip is an
         // unnamed rectangle to a screen reader — and unfindable from a test.
+        // A leading icon says what the chip is, and so does its name:
+        // "Source: Kick", not a second button called "Kick" beside the layer.
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
+            let name = match lead {
+                Some((_, meaning)) => format!("{meaning}: {label}"),
+                None => label.to_string(),
+            };
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name)
         });
         let p = ui.painter();
 
@@ -1116,10 +1127,11 @@ mod egui_impl {
         } else {
             surface()
         };
-        p.rect_filled(rect, 0.0, bg);
+        let corner = rustjay_gui::egui_theme::palette().radius;
+        p.rect_filled(rect, corner, bg);
         p.rect_stroke(
             rect,
-            0.0,
+            corner,
             egui::Stroke::new(1.0, if selected { amber() } else { hair_2() }),
             egui::StrokeKind::Inside,
         );
@@ -1137,6 +1149,17 @@ mod egui_impl {
             {
                 toggled = true;
             }
+        }
+
+        if let Some((icon, _)) = lead {
+            let side = galley.size().y;
+            let glyph = egui::Rect::from_min_size(
+                egui::pos2(text_x, rect.center().y - side / 2.0),
+                egui::vec2(side, side),
+            );
+            let ink = if enabled == Some(false) { ink_4() } else { ink_2() };
+            super::icons::paint(p, glyph, icon, ink);
+            text_x += icon_w;
         }
 
         p.galley(
@@ -1289,7 +1312,7 @@ mod egui_impl {
                 egui::DragAndDrop::set_payload(ui.ctx(), payload);
                 let layer = egui::LayerId::new(egui::Order::Tooltip, id);
                 let ir = ui.scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
-                    chip(ui, id, label, selected, Some(slot.enabled))
+                    chip(ui, id, label, None, selected, Some(slot.enabled))
                 });
                 if let Some(pos) = ui.ctx().pointer_interact_pos() {
                     let delta = pos - ir.response.rect.center();
@@ -1300,7 +1323,7 @@ mod egui_impl {
                 }
                 ir.inner
             } else {
-                chip(ui, id, label, selected, Some(slot.enabled))
+                chip(ui, id, label, None, selected, Some(slot.enabled))
             };
 
             if toggled {
@@ -1322,7 +1345,7 @@ mod egui_impl {
                 out.drops.push((i + 1, (*p).clone()));
             }
         }
-        if ui.small_button("+").on_hover_text("Add FX…").clicked() {
+        if icon_button(ui, Icon::Plus, "Add FX…").clicked() {
             spawn_effect_picker(picker, ui.ctx(), chain_ref.effect_target());
         }
         out
@@ -1646,7 +1669,10 @@ mod egui_impl {
                 let entered =
                     entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && named;
                 let clicked = ui
-                    .add_enabled(named, egui::Button::new("💾 Save chain").small())
+                    .add_enabled_ui(named, |ui| {
+                        icon_text_button(ui, Icon::Save, "Save chain", egui::Vec2::ZERO)
+                    })
+                    .inner
                     .on_hover_text("Keep this master chain, with its settings, to reuse later")
                     .on_disabled_hover_text("Give the chain a name first")
                     .clicked();
@@ -1930,7 +1956,7 @@ mod egui_impl {
             if let Some(name) = name {
                 ui.horizontal(|ui| {
                     if ui
-                        .button("💾 Save to library")
+                        .add(egui::Button::new("Save to library"))
                         .on_hover_text("Keep this layer, chain and all, to reuse later")
                         .clicked()
                     {
@@ -2842,15 +2868,17 @@ mod egui_impl {
                                             // so where its source would be: the file
                                             // is what is missing, not the layer.
                                             let missing = state.missing_layers.contains(uuid);
-                                            let label = format!(
-                                                "{} {}",
-                                                if missing { "⚠" } else { source_icon(kind) },
-                                                mixer.channels[idx].name
-                                            );
+                                            let label = mixer.channels[idx].name.clone();
+                                            let mark = if missing {
+                                                Icon::Alert
+                                            } else {
+                                                source_icon(kind)
+                                            };
                                             let (mut resp, _) = chip(
                                                 ui,
                                                 ui.scope_id().with(("srcchip", uuid)),
                                                 &label,
+                                                Some((mark, "Source")),
                                                 source_selected,
                                                 None,
                                             );
@@ -3491,8 +3519,7 @@ mod egui_impl {
                                     // a working one and only revealed itself by
                                     // rendering nothing once loaded.
                                     let previs = entry.path.as_ref().and_then(|p| bands.get(p));
-                                    let text =
-                                        format!("{} {}", source_icon(entry.kind), entry.name);
+                                    let text = entry.name.clone();
                                     let size = egui::vec2(
                                         ui.available_width(),
                                         ui.spacing().interact_size.y,
@@ -3524,6 +3551,7 @@ mod egui_impl {
                                                 previs,
                                                 Some((crate::previs::Band::Broken, _, _))
                                             );
+                                            icon(ui, source_icon(entry.kind));
                                             let text = if broken {
                                                 egui::RichText::new(text).strikethrough().weak()
                                             } else {
@@ -3670,11 +3698,7 @@ mod egui_impl {
                                         // The source's own icon, so a saved
                                         // layer reads like the rest of the
                                         // library rather than a foreign glyph.
-                                        let text = format!(
-                                            "{} {}",
-                                            source_icon(saved.layer.source.kind),
-                                            saved.name
-                                        );
+                                        let text = saved.name.as_str();
                                         let size = egui::vec2(
                                             ui.available_width(),
                                             ui.spacing().interact_size.y,
@@ -3683,6 +3707,7 @@ mod egui_impl {
                                             size,
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
+                                                icon(ui, source_icon(saved.layer.source.kind));
                                                 ui.add(egui::Label::new(text).truncate())
                                                     .on_hover_text(format!(
                                                         "{} · {} effect{}",
@@ -7838,9 +7863,13 @@ mod egui_impl {
     /// armed here and nowhere else — a set that reloads does not start rolling.
     #[cfg(feature = "projection")]
     fn rec_button(ui: &mut egui::Ui, recording: &mut bool) {
-        let label = if *recording { "⏹ STOP" } else { "⏺ REC" };
-        if ui
-            .button(egui::RichText::new(label))
+        let resp = if *recording {
+            icon_text_button(ui, Icon::Stop, "STOP", egui::Vec2::ZERO)
+        } else {
+            // The same dot as the top bar's REC.
+            ui.button("● REC")
+        };
+        if resp
             .on_hover_text(if *recording {
                 "Stop recording"
             } else {
@@ -8275,13 +8304,13 @@ mod egui_impl {
 
             // Playback controls
             ui.horizontal(|ui| {
-                if ui.button("▶ Play").clicked() {
+                if icon_text_button(ui, Icon::Play, "Play", egui::Vec2::ZERO).clicked() {
                     seq.play();
                 }
-                if ui.button("⏸ Pause").clicked() {
+                if icon_text_button(ui, Icon::Pause, "Pause", egui::Vec2::ZERO).clicked() {
                     seq.pause();
                 }
-                if ui.button("⏹ Stop").clicked() {
+                if icon_text_button(ui, Icon::Stop, "Stop", egui::Vec2::ZERO).clicked() {
                     seq.stop();
                 }
                 ui.checkbox(&mut seq.looping, "Loop");
@@ -8533,7 +8562,7 @@ mod egui_impl {
                 .with_size([200.0, 60.0])
                 .build_ui(move |ui| {
                     let id = ui.scope_id().with("test-chip");
-                    let (resp, _) = chip(ui, id, "Kaleido", false, Some(true));
+                    let (resp, _) = chip(ui, id, "Kaleido", None, false, Some(true));
                     if resp.clicked() {
                         seen.store(true, Ordering::SeqCst);
                     }

@@ -244,6 +244,57 @@ fn button(ui: &mut egui::Ui, icon: Icon, label: &str, on: Option<bool>) -> egui:
     resp.on_hover_text(label)
 }
 
+/// A button with `icon` before its words, at least `min_size`. The words are
+/// its accessible name, so the icon needs none.
+pub fn icon_text_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    text: &str,
+    min_size: egui::Vec2,
+) -> egui::Response {
+    let pad = ui.spacing().button_padding;
+    let glyph = ui.text_style_height(&egui::TextStyle::Button);
+    let gap = ui.spacing().icon_spacing;
+    let galley = egui::WidgetText::from(text).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    let size = egui::vec2(
+        pad.x * 2.0 + glyph + gap + galley.size().x,
+        (pad.y * 2.0 + galley.size().y).max(ui.spacing().interact_size.y),
+    )
+    .max(min_size);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let enabled = ui.is_enabled();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact(&resp);
+        ui.painter().rect(
+            rect,
+            visuals.corner_radius,
+            visuals.weak_bg_fill,
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+        // Icon and words centred together, as egui centres a button's text.
+        let content = glyph + gap + galley.size().x;
+        let left = rect.center().x - content / 2.0;
+        let glyph_rect = egui::Rect::from_center_size(
+            egui::pos2(left + glyph / 2.0, rect.center().y),
+            egui::vec2(glyph, glyph),
+        );
+        paint(ui.painter(), glyph_rect.shrink(glyph * 0.1), icon, visuals.text_color());
+        ui.painter().galley(
+            egui::pos2(left + glyph + gap, rect.center().y - galley.size().y / 2.0),
+            galley,
+            visuals.text_color(),
+        );
+    }
+    resp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
