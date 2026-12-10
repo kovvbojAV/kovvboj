@@ -2,7 +2,7 @@
 name = "kovvboj"
 # Two binaries since kovvboj-mcp: a bare `cargo run` has to know which.
 default-run = "kovvboj"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 description = "Cross-platform VJ app built on rustjay-engine"
 license = "MIT OR Apache-2.0"
