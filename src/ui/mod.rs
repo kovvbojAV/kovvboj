@@ -6479,13 +6479,7 @@ mod egui_impl {
             ui.label("Map file");
             ui.text_edit_singleline(&mut led.path);
             if ui.button("Load").clicked() {
-                match rustjay_ledmap::LedMap::load(&led.path) {
-                    Ok(map) => {
-                        led.points = map.leds.iter().map(|l| [l.u, l.v]).collect();
-                        log::info!("[LED] loaded {} LEDs from {}", led.points.len(), led.path);
-                    }
-                    Err(e) => log::error!("[LED] load failed: {e}"),
-                }
+                led.load_points();
             }
             ui.label(format!("{} LEDs loaded", led.points.len()));
             ui.label(

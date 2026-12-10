@@ -263,6 +263,20 @@ pub struct LedSurface {
     pub points: Vec<[f32; 2]>,
 }
 
+impl LedSurface {
+    /// Read the LEDs' positions from the map at `path`, for drawing. Empty if
+    /// it won't load, and says why.
+    pub fn load_points(&mut self) {
+        self.points = match rustjay_ledmap::LedMap::load(&self.path) {
+            Ok(map) => map.leds.iter().map(|l| [l.u, l.v]).collect(),
+            Err(e) => {
+                log::warn!("[LED] could not load {}: {e:#}", self.path);
+                Vec::new()
+            }
+        };
+    }
+}
+
 /// Whether a normalized canvas point falls inside a placement quad.
 ///
 /// A real point-in-polygon test rather than a bounding box: placement quads are

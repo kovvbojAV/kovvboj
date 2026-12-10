@@ -434,6 +434,10 @@ impl Workspace {
         let mut stage: crate::stage::KovvbojStage = serde_json::from_str(&json)?;
         stage.migrate_legacy_segments();
         stage.ensure_builtin_fixture_profiles();
+        // The LED map's positions aren't saved, only its path.
+        if let Some(led) = stage.led_surface.as_mut() {
+            led.load_points();
+        }
         log::info!("[Workspace] stage loaded from {}", path.display());
         Ok(stage)
     }
