@@ -243,6 +243,8 @@ pub mod persistence;
 pub mod previs;
 pub mod scene;
 pub mod sources;
+#[cfg(feature = "spatial")]
+pub mod spatial;
 pub mod stage;
 pub mod thumbs;
 #[cfg(feature = "projection")]
@@ -366,6 +368,10 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "laser")]
     pub laser: crate::ui::LaserTab,
+    /// STAGE's 3D rig, running; `stage.spatial` is what gets saved.
+    #[serde(skip)]
+    #[cfg(feature = "spatial")]
+    pub spatial: crate::spatial::SpatialRuntime,
     /// Pending scene to apply on next `prepare()` (runtime preset/workspace load).
     #[serde(skip)]
     #[cfg(feature = "mixer")]
@@ -1145,6 +1151,8 @@ impl Default for KovvbojAppState {
             pending_library_folder: std::sync::Arc::new(std::sync::Mutex::new(None)),
             #[cfg(feature = "laser")]
             laser: crate::ui::LaserTab::new(),
+            #[cfg(feature = "spatial")]
+            spatial: Default::default(),
             ready: false,
             selection: Selection::None,
             selected_layers: std::collections::HashSet::new(),
@@ -2764,6 +2772,19 @@ impl EffectPlugin for KovvbojRootPlugin {
         cfg!(feature = "projection")
     }
 
+    /// What the embedded Bevy renderer of the 3D layer needs from the GPU.
+    #[cfg(feature = "spatial")]
+    fn required_features(&self) -> wgpu::Features {
+        rustjay_spatial::required_features()
+    }
+
+    /// The usual init, and keep the GPU handles a 3D rig loaded later needs.
+    fn init_with_context(&mut self, context: rustjay_core::GpuContext<'_>) {
+        #[cfg(feature = "spatial")]
+        crate::spatial::remember_gpu(&context);
+        self.init(context.device, context.queue);
+    }
+
     fn shader_source(&self) -> &'static str {
         r#"
         @vertex
@@ -4081,6 +4102,16 @@ impl EffectPlugin for KovvbojRootPlugin {
             }
         }
 
+        // The 3D rig: built, rebuilt or dropped to match the stage, then stepped.
+        #[cfg(feature = "spatial")]
+        crate::spatial::prepare(
+            &mut state.spatial,
+            &state.stage.spatial,
+            device,
+            queue,
+            engine.show_time_seconds,
+        );
+
         // Sync headless outputs: add any newly-enabled configs.
         #[cfg(feature = "projection")]
         {
@@ -4808,6 +4839,19 @@ impl EffectPlugin for KovvbojRootPlugin {
             app_state
                 .thumbs
                 .update(ctx.device, ctx.encoder, ctx.vertex_buffer, &mixer);
+
+            // The 3D rig samples its source from what render_to just drew.
+            #[cfg(feature = "spatial")]
+            crate::spatial::render(
+                &mut app_state.spatial,
+                &app_state.stage.spatial,
+                &mixer,
+                ctx.device,
+                ctx.encoder,
+                ctx.queue,
+                ctx.vertex_buffer,
+                ctx.engine_state.show_time_seconds as f32,
+            );
 
             // A deck pop-out samples the deck's own texture, whichever one holds
             // its image this frame. Only while a window is open — its stage

@@ -392,6 +392,104 @@ impl Default for LedSurface {
     }
 }
 
+/// STAGE's 3D layer, as saved: plain settings. The running scene is
+/// `crate::spatial`, built only with the `spatial` feature, so a set reads and
+/// writes the same in every build.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpatialConfig {
+    /// A `.gltf` / `.glb` whose `LED_*` nodes are the fixtures; empty for none.
+    pub model_path: String,
+    /// What the rig samples, projected through 3D space.
+    pub source: SpatialSource,
+    pub camera: OrbitCamera,
+    pub output: SpatialOutput,
+    /// Mark each pixel in the colour it is sending.
+    pub probe_preview: bool,
+}
+
+impl Default for SpatialConfig {
+    fn default() -> Self {
+        Self {
+            model_path: String::new(),
+            source: SpatialSource::Master,
+            camera: OrbitCamera::default(),
+            output: SpatialOutput::default(),
+            probe_preview: true,
+        }
+    }
+}
+
+/// What a 3D rig samples.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SpatialSource {
+    /// The finished mix.
+    #[default]
+    Master,
+    /// Deck A (0) or B (1), before the crossfader.
+    Deck(usize),
+    /// One layer, by uuid.
+    Layer(String),
+}
+
+/// The 3D view's camera, orbiting `target`: yaw about Y and pitch above the
+/// ground, in radians, at `distance` metres.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OrbitCamera {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    pub target: [f32; 3],
+}
+
+impl Default for OrbitCamera {
+    /// Where the scene's own camera starts: (5, 4, 7) looking at the origin.
+    fn default() -> Self {
+        Self {
+            yaw: 5.0_f32.atan2(7.0),
+            pitch: (4.0 / 90.0_f32.sqrt()).asin(),
+            distance: 90.0_f32.sqrt(),
+            target: [0.0; 3],
+        }
+    }
+}
+
+impl OrbitCamera {
+    /// The camera's position, in Spatial Coordinates (metres, Y up).
+    pub fn eye(&self) -> [f32; 3] {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        [
+            self.target[0] + self.distance * cp * sy,
+            self.target[1] + self.distance * sp,
+            self.target[2] + self.distance * cp * cy,
+        ]
+    }
+}
+
+/// Where a 3D rig's DMX goes. Off until switched on: nothing reaches a
+/// network by default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpatialOutput {
+    pub enabled: bool,
+    /// `ArtNet` or `Sacn`.
+    pub output_type: OutputType,
+    /// An IPv4 address; blank sends Art-Net broadcast or sACN multicast.
+    pub dest_ip: String,
+}
+
+impl Default for SpatialOutput {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            output_type: OutputType::ArtNet,
+            dest_ip: String::new(),
+        }
+    }
+}
+
 /// The stage holds all surfaces, projector configs, and headless output configs.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct KovvbojStage {
@@ -420,6 +518,10 @@ pub struct KovvbojStage {
     /// Fixture profile library. Built-in profiles are injected on load if missing.
     #[serde(default)]
     pub fixture_profiles: Vec<FixtureProfile>,
+    /// STAGE's 3D layer: a glTF rig of LED fixtures, what it samples, the view
+    /// and the DMX output. Saved whether or not this build can run it.
+    #[serde(default)]
+    pub spatial: SpatialConfig,
     /// Index of the currently selected surface in the UI (not serialized).
     #[serde(skip)]
     pub selected_surface_index: usize,
@@ -471,6 +573,7 @@ impl KovvbojStage {
             laser_placement: None,
             laser_field: full_scan_field(),
             fixture_profiles: builtin_fixture_profiles(),
+            spatial: SpatialConfig::default(),
             selected_surface_index: 0,
             cached_source_options: Vec::new(),
             #[cfg(feature = "projection")]
@@ -1872,6 +1975,21 @@ mod tests {
         assert_eq!(spans.len(), 2);
         assert_eq!((spans[0].universe, spans[0].start, spans[0].end), (0, 510, 512));
         assert_eq!((spans[1].universe, spans[1].start, spans[1].end), (1, 1, 3));
+    }
+
+    /// The default orbit puts the camera where the scene's own starts, and
+    /// orbiting keeps it at its distance from the target.
+    #[test]
+    fn orbit_camera_starts_at_the_scene_camera_and_keeps_its_distance() {
+        let cam = OrbitCamera::default();
+        let eye = cam.eye();
+        for (got, want) in eye.iter().zip([5.0, 4.0, 7.0]) {
+            assert!((got - want).abs() < 1e-4, "default eye {eye:?}");
+        }
+        let turned = OrbitCamera { yaw: 2.0, pitch: -0.3, target: [1.0, 2.0, 3.0], ..cam };
+        let e = turned.eye();
+        let d = ((e[0] - 1.0).powi(2) + (e[1] - 2.0).powi(2) + (e[2] - 3.0).powi(2)).sqrt();
+        assert!((d - cam.distance).abs() < 1e-4, "distance {d} vs {}", cam.distance);
     }
 
     fn stage_with(n: usize) -> KovvbojStage {

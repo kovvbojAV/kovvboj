@@ -140,29 +140,36 @@ pub enum StageLayer {
     /// raster pipeline. What it shares with the other two is only *where it
     /// points*, which is what the canvas is for.
     Lasers,
+    /// The 3D rig: LED fixtures placed in space, taking their colour from a
+    /// source projected through it. Offered with the `spatial` feature.
+    Spatial,
 }
 
 // Only the projection build draws the layer tabs.
 #[cfg(feature = "projection")]
 impl StageLayer {
-    // A slice rather than a fixed array: whether LASERS is offered depends on
-    // the `laser` feature, and the variant exists either way so the match arms
-    // below need no cfg of their own.
-    #[cfg(feature = "laser")]
-    const ALL: &'static [(Self, &'static str)] = &[
-        (Self::Surfaces, "SURFACES"),
-        (Self::Lighting, "LIGHTING"),
-        (Self::Lasers, "LASERS"),
-    ];
-    #[cfg(not(feature = "laser"))]
-    const ALL: &'static [(Self, &'static str)] =
-        &[(Self::Surfaces, "SURFACES"), (Self::Lighting, "LIGHTING")];
+    /// The layers this build offers, in tab order. Every variant exists either
+    /// way, so the match arms below need no cfg of their own.
+    fn all() -> Vec<(Self, &'static str)> {
+        let mut layers = vec![(Self::Surfaces, "SURFACES"), (Self::Lighting, "LIGHTING")];
+        if cfg!(feature = "laser") {
+            layers.push((Self::Lasers, "LASERS"));
+        }
+        if cfg!(feature = "spatial") {
+            layers.push((Self::Spatial, "3D"));
+        }
+        layers
+    }
 }
 
 /// Stage tab — 2D surface editor, warp handles, import.
 pub struct StageTab {
     #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
     import_path: String,
+    /// The 3D layer's model path as typed; Load applies it, so a half-typed
+    /// path does not rebuild the rig on every keystroke. Seeded from the stage.
+    #[cfg(feature = "spatial")]
+    spatial_path: Option<String>,
     /// Canvas zoom factor relative to fit-to-panel. `1.0` = the canvas exactly
     /// fits the available area; larger values enlarge the canvas (pixel-perfect
     /// editing) and pan via a scroll area. Only meaningful in edit mode.
@@ -208,6 +215,8 @@ impl StageTab {
         Self {
             #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
             import_path: String::new(),
+            #[cfg(feature = "spatial")]
+            spatial_path: None,
             #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
             canvas_zoom: 1.0,
             #[cfg(all(feature = "mixer", feature = "egui", feature = "projection"))]
@@ -4280,6 +4289,11 @@ mod egui_impl {
                             ui.label(egui::RichText::new("Geometry").heading())
                                 .on_hover_text("Properties of the selected surface");
                         }
+                        StageLayer::Spatial => {
+                            ui.label(egui::RichText::new("3D").heading()).on_hover_text(
+                                "What the rig samples. Its DMX goes out from OUTPUT's 3D card.",
+                            );
+                        }
                     }
                     egui::ScrollArea::vertical()
                         .id_salt("stage_inspector_scroll")
@@ -4299,6 +4313,12 @@ mod egui_impl {
                                 }
                                 #[cfg(not(feature = "laser"))]
                                 ui.label("Laser decks need the `laser` feature.");
+                            }
+                            StageLayer::Spatial => {
+                                #[cfg(feature = "spatial")]
+                                draw_spatial_inspector(ui, state);
+                                #[cfg(not(feature = "spatial"))]
+                                ui.label("3D rigs need the `spatial` feature.");
                             }
                             StageLayer::Surfaces => {
                                 draw_surface_properties(ui, state);
@@ -4526,6 +4546,8 @@ mod egui_impl {
             let canvas_zoom = &mut self.canvas_zoom;
             let edit_mode = &mut self.edit_mode;
             let layer = &mut self.layer;
+            #[cfg(feature = "spatial")]
+            let spatial_path = &mut self.spatial_path;
             let self_drag_surface_slot = &mut self.drag_surface;
             let self_drag_led_slot = &mut self.drag_led;
             let self_drag_laser_slot = &mut self.drag_laser;
@@ -4545,7 +4567,7 @@ mod egui_impl {
             // One canvas, one live layer. The inactive layer stays drawn so you
             // can place against it, but does not respond to clicks.
             ui.horizontal(|ui| {
-                for &(l, label) in StageLayer::ALL {
+                for (l, label) in StageLayer::all() {
                     let text = egui::RichText::new(label).size(13.0);
                     if ui.selectable_label(*layer == l, text).clicked() {
                         *layer = l;
@@ -4568,6 +4590,14 @@ mod egui_impl {
                 Rect::from_min_max(body.min, Pos2::new(body.min.x + LIST_W, body.max.y));
             let canvas_area =
                 Rect::from_min_max(Pos2::new(body.min.x + LIST_W + 8.0, body.min.y), body.max);
+
+            // The 3D layer has a canvas of its own: a camera on the rig, not
+            // the 2D stage.
+            if *layer == StageLayer::Spatial {
+                #[cfg(feature = "spatial")]
+                draw_spatial_layer(ui, state, spatial_path, list_rect, canvas_area);
+                return;
+            }
 
             // Left panel: the active layer's list.
             ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
@@ -6005,6 +6035,180 @@ mod egui_impl {
     // ─────────────────────────────────────────────────────────────────────────
     // Lighting patch — rendered on the Stage tab's LIGHTING layer.
     // ─────────────────────────────────────────────────────────────────────────
+
+    /// STAGE's 3D layer: the rig's fixtures on the left, a camera on it in the
+    /// canvas. Drag to orbit, scroll to zoom, double-click to reset.
+    #[cfg(feature = "spatial")]
+    fn draw_spatial_layer(
+        ui: &mut egui::Ui,
+        state: &mut KovvbojAppState,
+        path: &mut Option<String>,
+        list_rect: egui::Rect,
+        canvas_area: egui::Rect,
+    ) {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(list_rect.width());
+                ui.label(egui::RichText::new("Rig").strong());
+                ui.separator();
+                let path = path.get_or_insert_with(|| state.stage.spatial.model_path.clone());
+                ui.add(
+                    egui::TextEdit::singleline(path)
+                        .hint_text("rig.gltf")
+                        .desired_width(f32::INFINITY),
+                )
+                .on_hover_text("A glTF whose LED_* nodes are the fixtures");
+                ui.horizontal(|ui| {
+                    if ui.button("Browse…").clicked()
+                        && let Some(picked) = rfd::FileDialog::new()
+                            .add_filter("glTF", &["gltf", "glb"])
+                            .pick_file()
+                    {
+                        *path = picked.display().to_string();
+                    }
+                    if ui.button("Load").clicked() {
+                        state.stage.spatial.model_path = path.trim().to_string();
+                        state.save_workspace();
+                    }
+                });
+                if let Some(error) = &state.spatial.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                let rows = &state.spatial.fixtures;
+                if !rows.is_empty() {
+                    let pixels: usize = rows.iter().map(|r| r.pixels).sum();
+                    ui.label(
+                        egui::RichText::new(format!("{} fixtures · {pixels} pixels", rows.len()))
+                            .size(11.0)
+                            .weak(),
+                    );
+                    egui::ScrollArea::vertical().id_salt("rig_fixtures").show(ui, |ui| {
+                        for r in rows {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} · {} px · U{} ch{}",
+                                    r.name, r.pixels, r.universe, r.channel
+                                ))
+                                .size(11.0),
+                            );
+                        }
+                    });
+                }
+            });
+        });
+
+        let aspect = crate::spatial::VIEW_ASPECT;
+        let mut size = egui::vec2(canvas_area.width(), canvas_area.width() / aspect);
+        if size.y > canvas_area.height() {
+            size = egui::vec2(canvas_area.height() * aspect, canvas_area.height());
+        }
+        let rect = egui::Rect::from_center_size(canvas_area.center(), size);
+        let resp = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
+        match state.spatial.view_id {
+            Some(id) if state.spatial.is_loaded() => {
+                ui.painter().image(
+                    id,
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                // A live view: it moves with the show, not only with input.
+                ui.ctx().request_repaint();
+            }
+            _ => {
+                let text = if state.spatial.is_loaded() {
+                    "Starting the 3D view…"
+                } else {
+                    "Load a glTF rig to see it here"
+                };
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional(14.0),
+                    ui.visuals().weak_text_color(),
+                );
+            }
+        }
+        let camera = &mut state.stage.spatial.camera;
+        if resp.dragged() {
+            let d = resp.drag_delta();
+            camera.yaw -= d.x * 0.01;
+            camera.pitch = (camera.pitch + d.y * 0.01).clamp(-1.4, 1.4);
+        }
+        if resp.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                camera.distance = (camera.distance * (-scroll * 0.002).exp()).clamp(0.5, 200.0);
+            }
+        }
+        if resp.double_clicked() {
+            *camera = crate::stage::OrbitCamera::default();
+        }
+        resp.on_hover_text("Drag to orbit · scroll to zoom · double-click to reset");
+    }
+
+    /// The 3D layer's inspector: what the rig samples, and its pixel marks.
+    #[cfg(feature = "spatial")]
+    fn draw_spatial_inspector(ui: &mut egui::Ui, state: &mut KovvbojAppState) {
+        use crate::stage::SpatialSource;
+        let layers: Vec<(String, String)> = state
+            .mixer
+            .try_lock()
+            .map(|m| m.channels.iter().map(|c| (c.uuid.clone(), c.name.clone())).collect())
+            .unwrap_or_default();
+        let name = |source: &SpatialSource| match source {
+            SpatialSource::Master => "Master".to_string(),
+            SpatialSource::Deck(0) => "Deck A".to_string(),
+            SpatialSource::Deck(_) => "Deck B".to_string(),
+            SpatialSource::Layer(uuid) => layers
+                .iter()
+                .find(|(id, _)| id == uuid)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| "a layer that is gone".to_string()),
+        };
+        let config = &mut state.stage.spatial;
+        let mut dirty = false;
+        ui.horizontal(|ui| {
+            let label = ui.label("Source");
+            egui::ComboBox::from_id_salt("spatial_source")
+                .selected_text(name(&config.source))
+                .show_ui(ui, |ui| {
+                    let choices = [
+                        SpatialSource::Master,
+                        SpatialSource::Deck(0),
+                        SpatialSource::Deck(1),
+                    ]
+                    .into_iter()
+                    .chain(layers.iter().map(|(uuid, _)| SpatialSource::Layer(uuid.clone())));
+                    for choice in choices {
+                        let text = name(&choice);
+                        if ui.selectable_label(config.source == choice, text).clicked() {
+                            config.source = choice;
+                            dirty = true;
+                        }
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+            if state.spatial.is_loaded() && !state.spatial.source_live {
+                ui.label(egui::RichText::new("no picture from it yet").size(11.0).weak());
+            }
+        });
+        dirty |= ui.checkbox(&mut config.probe_preview, "Show pixel colours").changed();
+        ui.label(
+            egui::RichText::new(
+                "The source is projected through the rig: each pixel takes the colour \
+                 of the picture where it sits. DMX goes out from OUTPUT's 3D card.",
+            )
+            .size(11.0)
+            .weak(),
+        );
+        if dirty {
+            state.save_workspace();
+        }
+    }
 
     /// Scan-region placement, on the LASERS layer.
     ///
@@ -7783,6 +7987,83 @@ mod egui_impl {
                         ))
                         .size(11.0)
                         .weak(),
+                    );
+                });
+            });
+        }
+
+        // The 3D rig's DMX: the rig and its source are set in STAGE → 3D;
+        // here it is only switched on and pointed somewhere.
+        #[cfg(feature = "spatial")]
+        if !state.stage.spatial.model_path.is_empty() {
+            let rt = &state.spatial;
+            let out = &mut state.stage.spatial.output;
+            flow.item(ui, CARD_OUTER, |ui| {
+                output_card(ui, "3D", |ui| {
+                    ui.horizontal(|ui| {
+                        dirty |= ui.checkbox(&mut out.enabled, "Send DMX").changed();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let running = rt.is_loaded() && rt.sending && rt.error.is_none();
+                            let (label, pill) = output_status(out.enabled, running, false);
+                            status_pill(ui, label, pill);
+                        });
+                    });
+                    egui::Grid::new("spatial_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        let label = ui.label("protocol");
+                        let before = out.output_type.clone();
+                        egui::ComboBox::from_id_salt("spatial_protocol")
+                            .selected_text(out.output_type.label())
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut out.output_type, OutputType::ArtNet, "Art-Net");
+                                ui.selectable_value(&mut out.output_type, OutputType::Sacn, "sACN");
+                            })
+                            .response
+                            .labelled_by(label.id);
+                        dirty |= out.output_type != before;
+                        ui.end_row();
+
+                        let fallback =
+                            if out.output_type == OutputType::ArtNet { "broadcast" } else { "multicast" };
+                        let label = ui.label("dest IP");
+                        // A bad address shows as the card's error below.
+                        dirty |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut out.dest_ip)
+                                    .desired_width(150.0)
+                                    .hint_text(fallback),
+                            )
+                            .labelled_by(label.id)
+                            .changed();
+                        ui.end_row();
+                    });
+                    if let Some(error) = &rt.error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                    let pixels: usize = rt.fixtures.iter().map(|f| f.pixels).sum();
+                    // sACN has no universe 0, so the probes shift every universe up one.
+                    let shift = u16::from(out.output_type == OutputType::Sacn);
+                    let universes = rt
+                        .fixtures
+                        .iter()
+                        .map(|f| f.universe + shift)
+                        .fold(None, |r: Option<(u16, u16)>, u| {
+                            Some(r.map_or((u, u), |(lo, hi)| (lo.min(u), hi.max(u))))
+                        });
+                    let summary = match universes {
+                        Some((lo, hi)) if lo == hi => format!(
+                            "{} fixtures · {pixels} px · universe {lo}",
+                            rt.fixtures.len()
+                        ),
+                        Some((lo, hi)) => format!(
+                            "{} fixtures · {pixels} px · universes {lo}–{hi}",
+                            rt.fixtures.len()
+                        ),
+                        None => "No rig loaded yet".to_string(),
+                    };
+                    ui.label(
+                        egui::RichText::new(format!("{summary} · rig and source in STAGE → 3D"))
+                            .size(11.0)
+                            .weak(),
                     );
                 });
             });

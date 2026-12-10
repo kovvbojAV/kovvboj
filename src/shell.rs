@@ -380,6 +380,8 @@ impl AnyEguiShell for KovvbojShell {
         #[cfg(feature = "mixer")]
         if let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>() {
             state.thumbs.sync(host);
+            #[cfg(feature = "spatial")]
+            state.spatial.sync(host);
             // A deck is a group, so its preview is that group's thumbnail. The
             // ids go where every other live preview publishes one, so the
             // crossfader strip reads them the same way the Stage canvas reads
