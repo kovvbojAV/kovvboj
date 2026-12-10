@@ -113,6 +113,27 @@ impl LedMapTab {
         self.status = "Calibrating…".into();
     }
 
+    /// The universes a running calibration flashes; empty when idle.
+    #[cfg(feature = "projection")]
+    pub(crate) fn universes(&self) -> Vec<u16> {
+        if self.run.lock().unwrap().is_none() {
+            return Vec::new();
+        }
+        let mut universes: Vec<u16> = rustjay_lighting::segment_spans(
+            "",
+            "",
+            self.start_universe,
+            self.start_channel,
+            self.order.len().max(1),
+            self.led_count as usize,
+        )
+        .iter()
+        .map(|span| span.universe)
+        .collect();
+        universes.dedup();
+        universes
+    }
+
     /// Stop and blackout the strip without exporting. A no-op when idle, so
     /// closing the window does not overwrite a finished run's status.
     pub(crate) fn stop(&mut self) {

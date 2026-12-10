@@ -694,6 +694,13 @@ impl AnyEguiShell for KovvbojShell {
             });
         });
 
+        // A running calibration owns the universes it flashes: tell the
+        // lighting outputs, which leave them to it.
+        #[cfg(feature = "projection")]
+        if let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>() {
+            state.calibrating_universes = self.ledmap.universes();
+        }
+
         self.splash(ui.ctx());
     }
 }
