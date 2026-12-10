@@ -33,18 +33,18 @@ laser-dac = ["laser", "rustjay-laser/dac"]
 spatial = ["projection", "dep:rustjay-spatial"]
 
 [dependencies]
-rustjay-engine = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334", default-features = false }
-rustjay-gui    = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334", optional = true }
+rustjay-engine = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77", default-features = false }
+rustjay-gui    = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77", optional = true }
 uuid           = { version = "1", features = ["v4"] }
-rustjay-mixer  = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334", optional = true }
-rustjay-isf    = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334" }
-rustjay-core   = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334" }
-rustjay-render = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334" }
-rustjay-io     = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334", default-features = false }
-rustjay-api    = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334", optional = true }
-rustjay-projection = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334", optional = true }
-rustjay-lighting   = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334" }
-rustjay-ledmap     = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334" }
+rustjay-mixer  = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77", optional = true }
+rustjay-isf    = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77" }
+rustjay-core   = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77" }
+rustjay-render = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77" }
+rustjay-io     = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77", default-features = false }
+rustjay-api    = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77", optional = true }
+rustjay-projection = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77", optional = true }
+rustjay-lighting   = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77" }
+rustjay-ledmap     = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77" }
 wgpu           = { version = "30.0", features = ["spirv", "gles"] }
 bytemuck       = { version = "1.21", features = ["derive"] }
 anyhow         = "1.0"
@@ -55,11 +55,11 @@ env_logger     = "0.11"
 image          = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ab_glyph       = "0.2"
 notify         = "9.0"
-rustjay-laser  = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334", optional = true }
-rustjay-spatial = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334", optional = true }
+rustjay-laser  = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77", optional = true }
+rustjay-spatial = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77", optional = true }
 dirs           = "7.0"
 rfd            = "0.18"
-egui           = { version = "0.37", optional = true }
+egui           = { version = "0.38", optional = true }
 winit          = "0.30"
 # 0.3.2 or later: 0.3.1's read-ahead decoded frames nobody showed (hap-rs#4).
 hap-wgpu       = { version = "0.3.2", optional = true }
@@ -67,7 +67,7 @@ sysinfo        = { version = "0.40", optional = true, default-features = false, 
 # Parses the bundled Lucide icons into strokes (src/ui/icons.rs). Already in
 # the tree through rustjay-projection's SVG surface import; no default
 # features, as only paths are wanted.
-usvg           = { version = "0.50", optional = true, default-features = false }
+usvg           = { version = "0.51", optional = true, default-features = false }
 reqwest        = { version = "0.13", optional = true, default-features = false, features = ["json"] }
 rmcp           = { version = "3.12.1", optional = true, default-features = false, features = ["macros", "server", "transport-io"] }
 tokio          = { version = "1", optional = true, features = ["macros", "rt-multi-thread"] }
@@ -78,7 +78,7 @@ path = "src/bin/kovvboj_mcp.rs"
 required-features = ["mcp"]
 
 [dev-dependencies]
-egui_kittest = { version = "=0.37.0", features = ["snapshot", "wgpu"] }
+egui_kittest = { version = "=0.38.0", features = ["snapshot", "wgpu"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Not used in code: a direct dependency is what makes syphon-core's
@@ -89,8 +89,8 @@ syphon-core = "0.4.1"
 # The engine's vendored forks. Cargo ignores a dependency's own [patch], so the
 # engine's workspace patches are re-applied here, from the same engine rev.
 [patch.crates-io]
-wgpu-hal              = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334" }
-nokhwa-bindings-macos = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "2e314359bea6fcb3ad5123b48368f75578c27334" }
+wgpu-hal              = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77" }
+nokhwa-bindings-macos = { git = "https://github.com/BlueJayLouche/rustjay-engine", rev = "98b76541bc890bc63f62cf7463ad17cda699df77" }
 
 # Working on the engine alongside? Point every engine crate at a local checkout
 # (keep the rev above in sync when you land the engine change):
