@@ -37,8 +37,12 @@ impl ApiClient {
     }
 
     async fn put(&self, path: &str, body: Value) -> Result<Value, String> {
-        self.send(self.http.put(format!("{}{path}", self.base_url)).json(&body))
-            .await
+        self.send(
+            self.http
+                .put(format!("{}{path}", self.base_url))
+                .json(&body),
+        )
+        .await
     }
 
     async fn command(&self, command: AppCommand) -> Result<Value, String> {
@@ -111,11 +115,13 @@ impl KovvbojMcp {
     }
 
     async fn accepted(&self, command: AppCommand, message: String) -> CallToolResult {
-        outcome(self.client.command(command).await.map(|_| json!({
-            "status": "accepted",
-            "message": message,
-            "hint": "Use get_show to inspect the live result; save_show persists it immediately"
-        })))
+        outcome(self.client.command(command).await.map(|_| {
+            json!({
+                "status": "accepted",
+                "message": message,
+                "hint": "Use get_show to inspect the live result; save_show persists it immediately"
+            })
+        }))
     }
 }
 
@@ -206,14 +212,21 @@ fn default_true() -> bool {
 
 #[tool_router]
 impl KovvbojMcp {
-    #[tool(description = "Inspect the live show, layers, effects, library, workspace, and lighting patches")]
+    #[tool(
+        description = "Inspect the live show, layers, effects, library, workspace, and lighting patches"
+    )]
     async fn get_show(&self) -> CallToolResult {
         outcome(self.client.show().await)
     }
 
     #[tool(description = "List sources and ISF shaders available for new layers and effects")]
     async fn get_library(&self) -> CallToolResult {
-        outcome(self.client.show().await.map(|state| state["library"].clone()))
+        outcome(
+            self.client
+                .show()
+                .await
+                .map(|state| state["library"].clone()),
+        )
     }
 
     #[tool(description = "List every live parameter id, range, default, and current value")]
@@ -238,8 +251,13 @@ impl KovvbojMcp {
         .await
     }
 
-    #[tool(description = "Append an ISF effect to a layer, or to the master chain when layer is omitted")]
-    async fn add_effect(&self, Parameters(request): Parameters<AddEffectRequest>) -> CallToolResult {
+    #[tool(
+        description = "Append an ISF effect to a layer, or to the master chain when layer is omitted"
+    )]
+    async fn add_effect(
+        &self,
+        Parameters(request): Parameters<AddEffectRequest>,
+    ) -> CallToolResult {
         let shader = request.shader.clone();
         self.accepted(
             AppCommand::AddEffect {
@@ -264,7 +282,10 @@ impl KovvbojMcp {
     }
 
     #[tool(description = "Set a live parameter base value by canonical id or hierarchical path")]
-    async fn set_parameter(&self, Parameters(request): Parameters<SetParameterRequest>) -> CallToolResult {
+    async fn set_parameter(
+        &self,
+        Parameters(request): Parameters<SetParameterRequest>,
+    ) -> CallToolResult {
         outcome(
             self.client
                 .put(
@@ -304,7 +325,9 @@ impl KovvbojMcp {
         .await
     }
 
-    #[tool(description = "Save the live scene, stage/lighting patch, and keymap to the current workspace")]
+    #[tool(
+        description = "Save the live scene, stage/lighting patch, and keymap to the current workspace"
+    )]
     async fn save_show(&self) -> CallToolResult {
         self.accepted(AppCommand::SaveShow, "Save the current show".into())
             .await
@@ -352,8 +375,17 @@ mod tests {
             .into_iter()
             .map(|tool| tool.name.to_string())
             .collect();
-        for expected in ["get_show", "add_layer", "add_effect", "configure_artnet", "save_show"] {
-            assert!(names.iter().any(|name| name == expected), "missing {expected}");
+        for expected in [
+            "get_show",
+            "add_layer",
+            "add_effect",
+            "configure_artnet",
+            "save_show",
+        ] {
+            assert!(
+                names.iter().any(|name| name == expected),
+                "missing {expected}"
+            );
         }
     }
 }

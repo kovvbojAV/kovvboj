@@ -6,6 +6,7 @@ name: Release
 #   Linux   -> .tar.gz
 #
 # Trigger: push a tag like `v0.2.0`, or run manually (workflow_dispatch).
+# Pull requests that touch the release build and a weekly schedule dry-run it.
 # The package version comes from Cargo.toml.
 #
 # Icons: packaging/AppIcon.icns (macOS bundle), packaging/icon.ico (Windows
@@ -22,6 +23,22 @@ on:
       release_tag:
         description: "Existing v* tag to attach the packages to (empty = artifacts-only dry run)"
         default: ""
+  # Dry runs (no release): a pull request that changes how releases build, and
+  # weekly, so a broken --all-features build shows up before a tag does.
+  pull_request:
+    paths:
+      - Cargo.lock
+      - build.rs
+      - .cargo/config.toml
+      - .github/workflows/release.yml
+      - packaging/**
+  schedule:
+    - cron: "0 5 * * 1"
+
+# A newer push to the same pull request replaces its dry run.
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: write

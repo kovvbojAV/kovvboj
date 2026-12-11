@@ -72,7 +72,10 @@ pub fn classify_stream_url(url: &str) -> Result<SourceKind, &'static str> {
     let authority = remainder.split(['/', '?', '#']).next().unwrap_or_default();
     let host_and_port = authority.rsplit('@').next().unwrap_or_default();
     let host = if let Some(bracketed) = host_and_port.strip_prefix('[') {
-        bracketed.split_once(']').map(|(host, _)| host).unwrap_or_default()
+        bracketed
+            .split_once(']')
+            .map(|(host, _)| host)
+            .unwrap_or_default()
     } else {
         host_and_port.split(':').next().unwrap_or_default()
     };

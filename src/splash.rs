@@ -88,9 +88,13 @@ pub fn splash(ui: &mut egui::Ui, elapsed: f32, presentation: Presentation) -> bo
     ui.set_width(640.0);
     ui.vertical_centered(|ui| {
         let art = ui.add(
-            egui::Label::new(plasma_job(elapsed, amber_dim().gamma_multiply(0.55), amber()))
-                .extend()
-                .selectable(false),
+            egui::Label::new(plasma_job(
+                elapsed,
+                amber_dim().gamma_multiply(0.55),
+                amber(),
+            ))
+            .extend()
+            .selectable(false),
         );
         art.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), "KOVVBOJ")
@@ -163,12 +167,7 @@ fn in_word(x: usize, y: usize) -> bool {
 /// Wider than tall because the letters are 5 cells apart but only 1 row.
 fn near_word(x: usize, y: usize) -> bool {
     (-1..=1).any(|dy: isize| {
-        (-3..=3).any(|dx: isize| {
-            in_word(
-                x.saturating_add_signed(dx),
-                y.saturating_add_signed(dy),
-            )
-        })
+        (-3..=3).any(|dx: isize| in_word(x.saturating_add_signed(dx), y.saturating_add_signed(dy)))
     })
 }
 
@@ -281,11 +280,7 @@ mod tests {
         assert_ne!(first, next);
         assert_eq!(first.lines().count(), H);
         assert!(first.lines().all(|line| line.len() == W));
-        assert!(
-            first
-                .bytes()
-                .all(|b| b == b'\n' || RAMP.contains(&b))
-        );
+        assert!(first.bytes().all(|b| b == b'\n' || RAMP.contains(&b)));
     }
 
     #[test]
@@ -308,4 +303,3 @@ mod tests {
         }
     }
 }
-

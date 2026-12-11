@@ -97,8 +97,13 @@ impl EffectInstance for SpoutSource {
 
         if self.gpu {
             if let Some((_, view)) = self.receiver.gpu_frame() {
-                self.pipeline
-                    .blit(ctx.device, ctx.encoder, view, target.view, ctx.vertex_buffer);
+                self.pipeline.blit(
+                    ctx.device,
+                    ctx.encoder,
+                    view,
+                    target.view,
+                    ctx.vertex_buffer,
+                );
             }
             return;
         }
@@ -139,8 +144,13 @@ impl EffectInstance for SpoutSource {
         // texture persists between frames, so we keep showing the last frame
         // even when no new one arrived this tick.
         if let Some(ref view) = self.view {
-            self.pipeline
-                .blit(ctx.device, ctx.encoder, view, target.view, ctx.vertex_buffer);
+            self.pipeline.blit(
+                ctx.device,
+                ctx.encoder,
+                view,
+                target.view,
+                ctx.vertex_buffer,
+            );
         }
     }
 }

@@ -49,7 +49,21 @@ on 2026-09-25 (engine issue #281).
   Check with `cargo tree -i wgpu-hal`: it must show the engine git source.
 - Bundled shaders need a row in `shaders/CREDITS.md`, and `shaders/*.fs` is
   gitignored, so add them with `git add -f`.
-- Don't run `cargo fmt`. The tree isn't rustfmt-clean, and there's no fmt gate.
+
+## Gates
+
+Before opening a pull request, run `cargo xtask gates` (everything the required
+CI checks run; see CONTRIBUTING.md) and report the result in the pull request
+template. Don't weaken or remove a gate to make a change pass.
+
+- A bug fix brings a regression test that fails without it, or says why there's
+  no seam (and opens an issue for one), plus the escape note the template asks for.
+- A change that touches unsafe/FFI, GPU interop, network outputs (DMX, NDI,
+  Syphon, Spout), recording, or saved-file migrations gets an adversarial
+  review before merging (a separate reviewer briefed to break it); post its
+  verdict on the pull request and resolve the findings.
+- New bundled shaders, fonts and icons need their credit (`cargo xtask
+  credits`); files may not grow past the size ratchet (`cargo xtask file-size`).
 
 ## Agent skills
 

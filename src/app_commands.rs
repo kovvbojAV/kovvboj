@@ -42,7 +42,11 @@ pub fn apply(state: &mut KovvbojAppState, command: AppCommand) -> Result<(), Str
     Ok(())
 }
 
-fn find_source(registry: &Registry, query: &str, shaders_only: bool) -> Result<SourceEntry, String> {
+fn find_source(
+    registry: &Registry,
+    query: &str,
+    shaders_only: bool,
+) -> Result<SourceEntry, String> {
     let query = query.trim();
     if query.is_empty() {
         return Err("source name cannot be empty".into());
@@ -62,7 +66,10 @@ fn find_source(registry: &Registry, query: &str, shaders_only: bool) -> Result<S
     let mut matches = entries.into_iter().filter(|entry| {
         entry.id == query
             || entry.name.eq_ignore_ascii_case(query)
-            || entry.path.as_ref().is_some_and(|path| path.to_string_lossy() == query)
+            || entry
+                .path
+                .as_ref()
+                .is_some_and(|path| path.to_string_lossy() == query)
     });
     let first = matches
         .next()

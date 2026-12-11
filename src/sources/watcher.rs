@@ -5,7 +5,7 @@
 
 use notify::{Config, Error, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::Path;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 
 /// Watches the shaders directory for `.fs` changes.
 pub struct ShaderWatcher {

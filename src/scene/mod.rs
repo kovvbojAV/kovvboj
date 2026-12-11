@@ -269,10 +269,7 @@ impl SavedLayer {
 
     /// Rewrite this layer's identity for a fresh instance, returning the params
     /// already rekeyed to match. Called on recall.
-    pub fn instantiate(
-        &self,
-        uuid: &str,
-    ) -> (LayerDesc, std::collections::HashMap<String, f32>) {
+    pub fn instantiate(&self, uuid: &str) -> (LayerDesc, std::collections::HashMap<String, f32>) {
         let mut layer = self.layer.clone();
         let old_prefix = format!("ch_{}_", layer.uuid);
         let new_prefix = format!("ch_{uuid}_");
@@ -294,7 +291,9 @@ impl SavedLayer {
                 let tail = key.strip_prefix(&old_prefix)?;
                 let tail = fx_renames
                     .iter()
-                    .find_map(|(from, to)| tail.strip_prefix(from.as_str()).map(|r| format!("{to}{r}")))
+                    .find_map(|(from, to)| {
+                        tail.strip_prefix(from.as_str()).map(|r| format!("{to}{r}"))
+                    })
                     .unwrap_or_else(|| tail.to_string());
                 Some((format!("{new_prefix}{tail}"), *value))
             })
@@ -426,8 +425,7 @@ impl SavedGroup {
         groups: Vec<GroupDesc>,
         params: &std::collections::HashMap<String, f32>,
     ) -> Self {
-        let mut prefixes: Vec<String> =
-            layers.iter().map(|l| format!("ch_{}_", l.uuid)).collect();
+        let mut prefixes: Vec<String> = layers.iter().map(|l| format!("ch_{}_", l.uuid)).collect();
         prefixes.push(format!("grp_{}_", group.uuid));
         prefixes.extend(groups.iter().map(|g| format!("grp_{}_", g.uuid)));
         Self {
@@ -823,7 +821,11 @@ mod tests {
 
     #[test]
     fn a_saved_layer_round_trips_through_json() {
-        let saved = SavedLayer::capture("Cam".into(), desc_with_fx("aaa", &["111"]), &Default::default());
+        let saved = SavedLayer::capture(
+            "Cam".into(),
+            desc_with_fx("aaa", &["111"]),
+            &Default::default(),
+        );
         let json = serde_json::to_string(&saved).expect("serialise");
         let back: SavedLayer = serde_json::from_str(&json).expect("deserialise");
         assert_eq!(back.name, "Cam");
@@ -901,7 +903,10 @@ mod tests {
 
         assert_eq!(back.groups.len(), 1);
         let g = &back.groups[0];
-        assert_eq!(g.uuid, "g1", "the uuid comes back, so grp_ params still match");
+        assert_eq!(
+            g.uuid, "g1",
+            "the uuid comes back, so grp_ params still match"
+        );
         assert_eq!(g.members, vec!["a".to_string(), "b".to_string()]);
         assert_eq!(g.opacity, 0.4);
         assert!(g.mute && g.collapsed);
@@ -984,7 +989,12 @@ mod tests {
         let g = saved_group();
         assert_eq!(g.layers.len(), 2);
         assert_eq!(g.fx.len(), 1, "the group's own chain");
-        assert_eq!(g.params.len(), 5, "everything but the outsider: {:?}", g.params);
+        assert_eq!(
+            g.params.len(),
+            5,
+            "everything but the outsider: {:?}",
+            g.params
+        );
         assert!(!g.params.contains_key("ch_OTHER_opacity"));
     }
 
@@ -1004,12 +1014,21 @@ mod tests {
         assert!(fx.iter().all(|f| f.uuid != "Z"));
 
         // Values landed on the new names.
-        assert_eq!(params.get(&format!("ch_{}_opacity", layers[0].uuid)), Some(&0.3));
         assert_eq!(
-            params.get(&format!("ch_{}_fx{}_amount", layers[0].uuid, layers[0].fx[0].uuid)),
+            params.get(&format!("ch_{}_opacity", layers[0].uuid)),
+            Some(&0.3)
+        );
+        assert_eq!(
+            params.get(&format!(
+                "ch_{}_fx{}_amount",
+                layers[0].uuid, layers[0].fx[0].uuid
+            )),
             Some(&0.7)
         );
-        assert_eq!(params.get(&format!("ch_{}_opacity", layers[1].uuid)), Some(&0.9));
+        assert_eq!(
+            params.get(&format!("ch_{}_opacity", layers[1].uuid)),
+            Some(&0.9)
+        );
         assert_eq!(params.get(&format!("grp_{gid}_opacity")), Some(&0.6));
         assert_eq!(
             params.get(&format!("grp_{gid}_fx{}_amount", fx[0].uuid)),
@@ -1017,7 +1036,11 @@ mod tests {
         );
 
         // And nothing kept an old name.
-        assert!(params.keys().all(|k| !k.contains("_L1_") && !k.contains("grp_G_")));
+        assert!(
+            params
+                .keys()
+                .all(|k| !k.contains("_L1_") && !k.contains("grp_G_"))
+        );
 
         let again = saved.instantiate();
         assert_ne!(
@@ -1198,10 +1221,9 @@ mod tests {
     /// A scene saved before decks existed must still load, and get the default.
     #[test]
     fn a_topology_without_a_transition_still_parses() {
-        let topo: Topology = serde_json::from_str(
-            r#"{"version":1,"layers":[],"master_fx":[],"groups":[]}"#,
-        )
-        .expect("older topology must still parse");
+        let topo: Topology =
+            serde_json::from_str(r#"{"version":1,"layers":[],"master_fx":[],"groups":[]}"#)
+                .expect("older topology must still parse");
         assert_eq!(topo.transition, None);
     }
 
@@ -1214,8 +1236,7 @@ mod tests {
             groups: Vec::new(),
             transition: Some(PathBuf::from("shaders/transition_iris.fs")),
         };
-        let back: Topology =
-            serde_json::from_str(&serde_json::to_string(&topo).unwrap()).unwrap();
+        let back: Topology = serde_json::from_str(&serde_json::to_string(&topo).unwrap()).unwrap();
         assert_eq!(
             back.transition,
             Some(PathBuf::from("shaders/transition_iris.fs"))

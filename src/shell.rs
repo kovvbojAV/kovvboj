@@ -422,8 +422,8 @@ impl AnyEguiShell for KovvbojShell {
         // typed into a text field.
         #[cfg(feature = "mixer")]
         {
-            let take_pressed = ui
-                .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::T));
+            let take_pressed =
+                ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::T));
             if take_pressed {
                 let secs = host
                     .engine()
@@ -526,8 +526,12 @@ impl AnyEguiShell for KovvbojShell {
                 .exact_size(22.0)
                 .resizable(false)
                 .show(ui, |ui| {
-                    if crate::ui::icons::icon_button(ui, crate::ui::icons::Icon::ChevronRight, "Show the library")
-                        .clicked()
+                    if crate::ui::icons::icon_button(
+                        ui,
+                        crate::ui::icons::Icon::ChevronRight,
+                        "Show the library",
+                    )
+                    .clicked()
                     {
                         self.show_library = true;
                     }
@@ -782,17 +786,7 @@ impl KovvbojShell {
 
         // Which optional built-ins have anything to show, so the View menu does
         // not offer empty panels. Mirrors the built-in host's own filter.
-        let (
-            has_color,
-            has_motion,
-            fps,
-            bpm,
-            clock,
-            web,
-            osc,
-            master_recording,
-            outputs_recording,
-        ) = {
+        let (has_color, has_motion, fps, bpm, clock, web, osc, master_recording, outputs_recording) = {
             let state = engine.lock().unwrap_or_else(|e| e.into_inner());
             let perf = state
                 .performance
@@ -1346,8 +1340,13 @@ impl KovvbojShell {
                     } else {
                         "Hide the library and inspector"
                     };
-                    if crate::ui::icons::icon_toggle(ui, crate::ui::icons::Icon::Maximize, hint, self.focus)
-                        .clicked()
+                    if crate::ui::icons::icon_toggle(
+                        ui,
+                        crate::ui::icons::Icon::Maximize,
+                        hint,
+                        self.focus,
+                    )
+                    .clicked()
                     {
                         self.focus = !self.focus;
                     }
@@ -1527,13 +1526,17 @@ impl KovvbojShell {
         deck: usize,
     ) {
         #[cfg(feature = "mixer")]
-        let uuid = if deck == 1 { crate::DECK_B } else { crate::DECK_A };
+        let uuid = if deck == 1 {
+            crate::DECK_B
+        } else {
+            crate::DECK_A
+        };
         #[cfg(feature = "mixer")]
         let selected = app_state
             .downcast_ref::<crate::KovvbojAppState>()
-            .is_some_and(|s| {
-                matches!(&s.selection, crate::Selection::Group { group } if group == uuid)
-            });
+            .is_some_and(
+                |s| matches!(&s.selection, crate::Selection::Group { group } if group == uuid),
+            );
         #[cfg(not(feature = "mixer"))]
         let selected = false;
         let mut select = false;
@@ -1546,15 +1549,17 @@ impl KovvbojShell {
                     // the preset's chosen ink where it has one, or the grey
                     // reads at under 2:1 on Noir's magenta.
                     let text = egui::RichText::new(label).strong();
-                    let quiet = !selected
-                        || rustjay_gui::egui_theme::palette().chosen_ink.is_none();
+                    let quiet =
+                        !selected || rustjay_gui::egui_theme::palette().chosen_ink.is_none();
                     crate::ui::group_label(if quiet {
                         text.color(rustjay_gui::egui_theme::colors::ink_4())
                     } else {
                         text
                     })
                 })
-                .on_hover_text("Select the deck — edit it in the inspector, add effects from the library")
+                .on_hover_text(
+                    "Select the deck — edit it in the inspector, add effects from the library",
+                )
                 .clicked()
             {
                 select = true;
@@ -1695,7 +1700,12 @@ impl KovvbojShell {
                         .on_hover_text(
                             "Crossfade between the decks — this is the transition's progress",
                         );
-                    rustjay_engine::prelude::param_map_overlay(ui, &mut eng, resp.rect, "crossfader");
+                    rustjay_engine::prelude::param_map_overlay(
+                        ui,
+                        &mut eng,
+                        resp.rect,
+                        "crossfader",
+                    );
                     if resp.changed() {
                         eng.set_param_base("crossfader", x);
                     }
@@ -1879,7 +1889,9 @@ impl KovvbojShell {
             .with_title(format!("KOVVBOJ — Deck {}", ["A", "B"][deck]))
             .with_inner_size(winit::dpi::LogicalSize::new(480.0, 270.0));
         sub.add_preview(attrs, move |device, format| {
-            vec![Box::new(crate::stage::DeckPopoutStage::new(device, format, slot))]
+            vec![Box::new(crate::stage::DeckPopoutStage::new(
+                device, format, slot,
+            ))]
         });
     }
 

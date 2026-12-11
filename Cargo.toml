@@ -86,6 +86,11 @@ egui_kittest = { version = "=0.38.0", features = ["snapshot", "wgpu"] }
 # which needs it to emit the runtime rpath for the bundled Syphon.framework.
 syphon-core = "0.4.1"
 
+# `xtask` holds the gates (`cargo xtask gates`); plain cargo commands in the
+# root still build only KOVVBOJ.
+[workspace]
+members = [".", "xtask"]
+
 # The engine's vendored forks. Cargo ignores a dependency's own [patch], so the
 # engine's workspace patches are re-applied here, from the same engine rev.
 [patch.crates-io]

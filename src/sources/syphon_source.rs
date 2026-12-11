@@ -49,16 +49,16 @@ impl EffectInstance for SyphonSource {
             match self
                 .receiver
                 .connect_by_uuid(&self.server_uuid, &self.server_name)
-            { Err(e) => {
-                self.next_attempt = std::time::Instant::now() + RETRY_INTERVAL;
-                log::warn!("[SyphonSource] Failed to connect: {}", e);
-            } _ => {
-                self.initialized = true;
-                log::info!(
-                    "[SyphonSource] Connected to '{}'",
-                    self.server_name
-                );
-            }}
+            {
+                Err(e) => {
+                    self.next_attempt = std::time::Instant::now() + RETRY_INTERVAL;
+                    log::warn!("[SyphonSource] Failed to connect: {}", e);
+                }
+                _ => {
+                    self.initialized = true;
+                    log::info!("[SyphonSource] Connected to '{}'", self.server_name);
+                }
+            }
         }
         self.receiver.try_receive_texture(device, queue);
     }

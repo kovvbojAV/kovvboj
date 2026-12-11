@@ -186,7 +186,10 @@ impl TextSource {
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState { color: overlap, alpha: overlap }),
+                    blend: Some(wgpu::BlendState {
+                        color: overlap,
+                        alpha: overlap,
+                    }),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -317,7 +320,12 @@ impl TextSource {
         let (quads, block) = layout(atlas, &self.pending);
         let instances: Vec<Instance> = quads
             .iter()
-            .map(|q| Instance { rect: q.rect, uv: q.uv, index: q.index, _pad: [0.0; 3] })
+            .map(|q| Instance {
+                rect: q.rect,
+                uv: q.uv,
+                index: q.index,
+                _pad: [0.0; 3],
+            })
             .collect();
         self.glyph_count = instances.len() as u32;
         self.instances = (!instances.is_empty()).then(|| {
@@ -430,7 +438,15 @@ impl EffectInstance for TextSource {
             ParameterDescriptor::float("text_size", "Size", cat.clone(), 0.0, 2.0, 0.33, 0.005),
             ParameterDescriptor::float("text_x", "X", cat.clone(), -1.0, 2.0, 0.5, 0.005),
             ParameterDescriptor::float("text_y", "Y", cat.clone(), -1.0, 2.0, 0.5, 0.005),
-            ParameterDescriptor::float("text_rot", "Rotation", cat.clone(), -180.0, 180.0, 0.0, 1.0),
+            ParameterDescriptor::float(
+                "text_rot",
+                "Rotation",
+                cat.clone(),
+                -180.0,
+                180.0,
+                0.0,
+                1.0,
+            ),
             // The whole string in 3D, as opposed to `text_spin`, which turns
             // each glyph on its own.
             ParameterDescriptor::float("text_turn", "Turn", cat.clone(), -180.0, 180.0, 0.0, 1.0),
@@ -453,11 +469,27 @@ impl EffectInstance for TextSource {
             ParameterDescriptor::float("text_wave", "Wave", cat.clone(), -1.0, 1.0, 0.0, 0.01),
             ParameterDescriptor::float("text_spin", "Spin", cat.clone(), -2.0, 2.0, 0.0, 0.01),
             ParameterDescriptor::float("text_explode", "Explode", cat.clone(), 0.0, 4.0, 0.0, 0.01),
-            ParameterDescriptor::float("text_stagger", "Stagger", cat.clone(), -0.5, 0.5, 0.05, 0.005),
+            ParameterDescriptor::float(
+                "text_stagger",
+                "Stagger",
+                cat.clone(),
+                -0.5,
+                0.5,
+                0.05,
+                0.005,
+            ),
             // Layout: a change here rebuilds the quads, so these are not the
             // ones to hang an LFO on.
             ParameterDescriptor::float("text_track", "Tracking", cat.clone(), -0.3, 1.0, 0.0, 0.01),
-            ParameterDescriptor::float("text_line", "Line Height", cat.clone(), 0.5, 3.0, 1.2, 0.01),
+            ParameterDescriptor::float(
+                "text_line",
+                "Line Height",
+                cat.clone(),
+                0.5,
+                3.0,
+                1.2,
+                0.01,
+            ),
             ParameterDescriptor::enum_param(
                 "text_align",
                 "Align",
@@ -468,14 +500,21 @@ impl EffectInstance for TextSource {
             ParameterDescriptor::float("speed", "Speed", cat, 0.0, 4.0, 1.0, 0.01),
         ];
         // The same tempo lock clips use: one animation cycle per division.
-        params.extend(super::sync_parameters().into_iter().filter(|p| p.id != "mode"));
+        params.extend(
+            super::sync_parameters()
+                .into_iter()
+                .filter(|p| p.id != "mode"),
+        );
         params
     }
 
     fn prepare(&mut self, engine: &EngineState, device: &wgpu::Device, queue: &wgpu::Queue) {
         self.pending.tracking = self.param(engine, "text_track", 0.0);
         self.pending.line_height = self.param(engine, "text_line", 1.2).max(0.1);
-        self.pending.align = self.param(engine, "text_align", 1.0).round().clamp(0.0, 2.0) as usize;
+        self.pending.align = self
+            .param(engine, "text_align", 1.0)
+            .round()
+            .clamp(0.0, 2.0) as usize;
         if self.dirty || self.pending != self.layout {
             self.rebuild(device, queue);
         }
@@ -489,7 +528,10 @@ impl EffectInstance for TextSource {
             1.0,
         );
         let now = std::time::Instant::now();
-        let dt = self.last_tick.map(|t| (now - t).as_secs_f32()).unwrap_or(0.0);
+        let dt = self
+            .last_tick
+            .map(|t| (now - t).as_secs_f32())
+            .unwrap_or(0.0);
         self.last_tick = Some(now);
         self.time += dt * rate;
     }
@@ -521,9 +563,7 @@ impl EffectInstance for TextSource {
             wave: self.param(engine, "text_wave", 0.0),
             spin: self.param(engine, "text_spin", 0.0),
             explode: self.param(engine, "text_explode", 0.0),
-            colour_atlas: f32::from(u8::from(
-                self.atlas.as_ref().is_some_and(|a| a.colour),
-            )),
+            colour_atlas: f32::from(u8::from(self.atlas.as_ref().is_some_and(|a| a.colour))),
             // Turn Rate spins the string on the animation clock — whole
             // revolutions per cycle, so synced it lands on the beat. The angle
             // parameter is the offset it spins from.

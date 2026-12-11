@@ -129,29 +129,27 @@ mod clip_speed_tests {
         assert_eq!(clip_speed(1.5, false, 4, 120.0, 2.0), 1.5);
     }
 }
+mod solid_color_source;
 pub mod text_atlas;
 pub mod text_source;
-mod solid_color_source;
 mod watcher;
 
 #[cfg(feature = "ffmpeg")]
 mod ffmpeg_source;
-#[cfg(feature = "ffmpeg")]
-mod stream_source;
 #[cfg(feature = "hap")]
 mod hap_source;
 #[cfg(feature = "ndi")]
 mod ndi_source;
 #[cfg(all(target_os = "windows", feature = "mixer"))]
 mod spout_source;
+#[cfg(feature = "ffmpeg")]
+mod stream_source;
 #[cfg(all(target_os = "macos", feature = "mixer"))]
 mod syphon_source;
 
 pub use camera_source::CameraSource;
 #[cfg(feature = "ffmpeg")]
 pub use ffmpeg_source::FfmpegSource;
-#[cfg(feature = "ffmpeg")]
-pub use stream_source::StreamSource;
 #[cfg(feature = "hap")]
 pub use hap_source::HapSource;
 pub use image_source::ImageSource;
@@ -159,11 +157,13 @@ pub use image_source::ImageSource;
 pub use ndi_source::NdiSource;
 pub use registry::{Registry, SourceEntry, SourceKind, classify_stream_url};
 pub use solid_color_source::SolidColorSource;
-pub use text_source::TextSource;
 #[cfg(all(target_os = "windows", feature = "mixer"))]
 pub use spout_source::SpoutSource;
+#[cfg(feature = "ffmpeg")]
+pub use stream_source::StreamSource;
 #[cfg(all(target_os = "macos", feature = "mixer"))]
 pub use syphon_source::SyphonSource;
+pub use text_source::TextSource;
 pub use watcher::ShaderWatcher;
 
 /// Test-only helpers. Not `#[cfg(test)]`: the integration tests are their own

@@ -60,7 +60,8 @@ impl Atlas {
     /// Whether every character in `text` has a cell. A miss means the atlas
     /// has to be rebuilt to cover it.
     pub fn covers(&self, text: &str) -> bool {
-        text.chars().all(|c| c == '\n' || self.cells.contains_key(&c))
+        text.chars()
+            .all(|c| c == '\n' || self.cells.contains_key(&c))
     }
 
     /// Rasterise a font into a packed atlas: the printable ASCII range plus
@@ -101,7 +102,14 @@ impl Atlas {
                 shelf_y += shelf_h + 1;
                 shelf_h = 0;
             }
-            slots.push(Slot { ch: *ch, outline, x: pen_x, y: shelf_y, w, h });
+            slots.push(Slot {
+                ch: *ch,
+                outline,
+                x: pen_x,
+                y: shelf_y,
+                w,
+                h,
+            });
             pen_x += w;
             shelf_h = shelf_h.max(h);
         }
@@ -142,7 +150,12 @@ impl Atlas {
             if advance > 0.0 {
                 cells.insert(
                     ch,
-                    Cell { uv: [0.0; 4], size: [0.0; 2], bearing: [0.0; 2], advance },
+                    Cell {
+                        uv: [0.0; 4],
+                        size: [0.0; 2],
+                        bearing: [0.0; 2],
+                        advance,
+                    },
                 );
             }
         }
@@ -177,7 +190,12 @@ impl Atlas {
         let (width, height) = image.dimensions();
         let sidecar = path.with_extension("txt").is_file();
         let rows = charset_rows(path);
-        let cols = rows.iter().map(|r| r.chars().count()).max().unwrap_or(1).max(1) as u32;
+        let cols = rows
+            .iter()
+            .map(|r| r.chars().count())
+            .max()
+            .unwrap_or(1)
+            .max(1) as u32;
         let row_count = rows.len().max(1) as u32;
         let (cw, ch) = (width / cols, height / row_count);
         // Each cell is one em tall, so a wide cell is a wide glyph.
@@ -260,7 +278,12 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { text: "TEXT".to_string(), tracking: 0.0, line_height: 1.2, align: 1 }
+        Self {
+            text: "TEXT".to_string(),
+            tracking: 0.0,
+            line_height: 1.2,
+            align: 1,
+        }
     }
 }
 
@@ -364,7 +387,10 @@ mod tests {
         assert!(atlas.colour, "a drawn atlas carries its own colour");
         assert_eq!(atlas.cells[&'A'].uv, [0.0, 0.0, 0.25, 0.5]);
         assert_eq!(atlas.cells[&'F'].uv, [0.25, 0.5, 0.5, 1.0]);
-        assert_eq!(atlas.cells[&'A'].advance, 1.0, "square cells advance one em");
+        assert_eq!(
+            atlas.cells[&'A'].advance, 1.0,
+            "square cells advance one em"
+        );
         assert!(atlas.covers("FADE"), "every character in the sidecar maps");
 
         // Without the sidecar the grid is a guess, and it says so.
@@ -378,7 +404,10 @@ mod tests {
     fn a_font_atlas_covers_the_printable_range() {
         let Some(font) = a_font() else { return };
         let atlas = Atlas::from_font(&font, "");
-        assert!(atlas.covers(ASCII), "every printable character needs a cell");
+        assert!(
+            atlas.covers(ASCII),
+            "every printable character needs a cell"
+        );
         assert!(atlas.width > 0 && atlas.height > 0);
         assert_eq!(atlas.pixels.len(), (atlas.width * atlas.height) as usize);
     }
@@ -400,9 +429,21 @@ mod tests {
         assert!(space.advance > 0.0);
         assert_eq!(space.size, [0.0, 0.0], "nothing to draw");
 
-        let (quads, size) = layout(&atlas, &Layout { text: "A A".into(), ..Default::default() });
+        let (quads, size) = layout(
+            &atlas,
+            &Layout {
+                text: "A A".into(),
+                ..Default::default()
+            },
+        );
         assert_eq!(quads.len(), 2, "the space is not a quad");
-        let (one, _) = layout(&atlas, &Layout { text: "AA".into(), ..Default::default() });
+        let (one, _) = layout(
+            &atlas,
+            &Layout {
+                text: "AA".into(),
+                ..Default::default()
+            },
+        );
         assert!(size[0] > one[1].rect[0], "the gap is wider without it");
     }
 
@@ -410,12 +451,38 @@ mod tests {
     fn every_line_adds_height_and_alignment_shifts_the_short_one() {
         let Some(font) = a_font() else { return };
         let atlas = Atlas::from_font(&font, "");
-        let one = layout(&atlas, &Layout { text: "AAAA".into(), ..Default::default() });
-        let two = layout(&atlas, &Layout { text: "AAAA\nA".into(), ..Default::default() });
+        let one = layout(
+            &atlas,
+            &Layout {
+                text: "AAAA".into(),
+                ..Default::default()
+            },
+        );
+        let two = layout(
+            &atlas,
+            &Layout {
+                text: "AAAA\nA".into(),
+                ..Default::default()
+            },
+        );
         assert!(two.1[1] > one.1[1], "a second line is taller");
 
-        let centred = layout(&atlas, &Layout { text: "AAAA\nA".into(), align: 1, ..Default::default() });
-        let left = layout(&atlas, &Layout { text: "AAAA\nA".into(), align: 0, ..Default::default() });
+        let centred = layout(
+            &atlas,
+            &Layout {
+                text: "AAAA\nA".into(),
+                align: 1,
+                ..Default::default()
+            },
+        );
+        let left = layout(
+            &atlas,
+            &Layout {
+                text: "AAAA\nA".into(),
+                align: 0,
+                ..Default::default()
+            },
+        );
         assert!(centred.0.last().unwrap().rect[0] > left.0.last().unwrap().rect[0]);
     }
 
@@ -429,10 +496,31 @@ mod tests {
     fn leading_moves_the_lines_without_resizing_the_glyphs() {
         let Some(font) = a_font() else { return };
         let atlas = Atlas::from_font(&font, "");
-        let tight = layout(&atlas, &Layout { text: "A\nB".into(), line_height: 1.0, ..Default::default() });
-        let loose = layout(&atlas, &Layout { text: "A\nB".into(), line_height: 2.0, ..Default::default() });
-        assert_eq!(tight.0[0].rect[2..], loose.0[0].rect[2..], "same glyph size");
-        assert!(loose.0[1].rect[1] > tight.0[1].rect[1], "the second line drops further");
+        let tight = layout(
+            &atlas,
+            &Layout {
+                text: "A\nB".into(),
+                line_height: 1.0,
+                ..Default::default()
+            },
+        );
+        let loose = layout(
+            &atlas,
+            &Layout {
+                text: "A\nB".into(),
+                line_height: 2.0,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            tight.0[0].rect[2..],
+            loose.0[0].rect[2..],
+            "same glyph size"
+        );
+        assert!(
+            loose.0[1].rect[1] > tight.0[1].rect[1],
+            "the second line drops further"
+        );
         assert!(loose.1[1] > tight.1[1], "and the block is taller for it");
     }
 
@@ -441,11 +529,29 @@ mod tests {
     fn a_trailing_newline_is_not_a_line() {
         let Some(font) = a_font() else { return };
         let atlas = Atlas::from_font(&font, "");
-        let plain = layout(&atlas, &Layout { text: "DJ".into(), ..Default::default() });
-        let ended = layout(&atlas, &Layout { text: "DJ\n".into(), ..Default::default() });
+        let plain = layout(
+            &atlas,
+            &Layout {
+                text: "DJ".into(),
+                ..Default::default()
+            },
+        );
+        let ended = layout(
+            &atlas,
+            &Layout {
+                text: "DJ\n".into(),
+                ..Default::default()
+            },
+        );
         assert_eq!(plain.1, ended.1);
         // A blank line in the middle still is one.
-        let gapped = layout(&atlas, &Layout { text: "DJ\n\nAC".into(), ..Default::default() });
+        let gapped = layout(
+            &atlas,
+            &Layout {
+                text: "DJ\n\nAC".into(),
+                ..Default::default()
+            },
+        );
         assert!(gapped.1[1] > plain.1[1]);
     }
 
@@ -453,7 +559,13 @@ mod tests {
     fn the_glyph_index_runs_through_the_whole_string() {
         let Some(font) = a_font() else { return };
         let atlas = Atlas::from_font(&font, "");
-        let (quads, _) = layout(&atlas, &Layout { text: "AB\nCD".into(), ..Default::default() });
+        let (quads, _) = layout(
+            &atlas,
+            &Layout {
+                text: "AB\nCD".into(),
+                ..Default::default()
+            },
+        );
         let indices: Vec<f32> = quads.iter().map(|q| q.index).collect();
         assert_eq!(indices, vec![0.0, 1.0, 2.0, 3.0]);
     }

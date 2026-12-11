@@ -224,9 +224,8 @@ fn paint_path(painter: &egui::Painter, rect: egui::Rect, frame: &LaserFrame, sho
     let half = rect.width().min(rect.height()) * 0.5;
     let centre = rect.center();
     // The scan field is 2 across, y up; screen y runs down.
-    let to_screen = |p: &rustjay_laser::LaserPoint| {
-        egui::pos2(centre.x + p.x * half, centre.y - p.y * half)
-    };
+    let to_screen =
+        |p: &rustjay_laser::LaserPoint| egui::pos2(centre.x + p.x * half, centre.y - p.y * half);
 
     for pair in frame.points.windows(2) {
         let (a, b) = (&pair[0], &pair[1]);
@@ -271,11 +270,15 @@ impl LaserTab {
     /// than a show is.
     fn calib_start(&mut self, camera_index: usize) -> Result<(), String> {
         if self.dac.output.is_none() {
-            return Err("no DAC connected (OUTPUT → Laser) — calibration needs the beam on a wall".into());
+            return Err(
+                "no DAC connected (OUTPUT → Laser) — calibration needs the beam on a wall".into(),
+            );
         }
         let armed = {
             let decks = self.decks.lock().unwrap_or_else(|e| e.into_inner());
-            decks.get(self.selected).is_some_and(|d| d.safety.is_armed())
+            decks
+                .get(self.selected)
+                .is_some_and(|d| d.safety.is_armed())
         };
         if !armed {
             return Err("arm it in OUTPUT first — calibration will not arm it for you".into());
@@ -283,7 +286,9 @@ impl LaserTab {
 
         let mut cam = rustjay_io::WebcamCapture::new(camera_index, 1280, 720, 30)
             .map_err(|e| format!("camera error: {e}"))?;
-        let rx = cam.start().map_err(|e| format!("camera start error: {e}"))?;
+        let rx = cam
+            .start()
+            .map_err(|e| format!("camera start error: {e}"))?;
 
         // Measure the raw rig. The rings are emitted through whatever
         // correction is already loaded, so calibrating on top of one would
@@ -343,7 +348,9 @@ impl LaserTab {
         while let Ok(f) = run.rx.try_recv() {
             latest = Some(f);
         }
-        let Some(f) = latest else { return Some((run.step, false)) };
+        let Some(f) = latest else {
+            return Some((run.step, false));
+        };
 
         run.held += 1;
         if run.held <= run.hold_frames {
@@ -506,7 +513,9 @@ impl LaserTab {
                 .weak(),
             );
             ui.add(egui::Slider::new(&mut deck.optimiser.blank_dwell, 0..=16).text("blank dwell"));
-            ui.add(egui::Slider::new(&mut deck.optimiser.corner_dwell, 0..=16).text("corner dwell"));
+            ui.add(
+                egui::Slider::new(&mut deck.optimiser.corner_dwell, 0..=16).text("corner dwell"),
+            );
             ui.add(
                 egui::Slider::new(&mut deck.optimiser.stroke_repeat, 0..=16).text("stroke repeat"),
             );
@@ -612,7 +621,9 @@ impl LaserTab {
                 egui::Slider::new(&mut self.pending.points_per_second, 5_000..=60_000)
                     .text("points / second"),
             );
-            ui.add(egui::Slider::new(&mut self.pending.refresh_hz, 10.0..=60.0).text("refresh (Hz)"));
+            ui.add(
+                egui::Slider::new(&mut self.pending.refresh_hz, 10.0..=60.0).text("refresh (Hz)"),
+            );
             ui.label(
                 egui::RichText::new(format!(
                     "budget: {} points a pass",
@@ -653,7 +664,10 @@ impl LaserTab {
 ///
 /// Armed is red with or without a DAC: arming is the decision to put light
 /// out, and it should read as one before the cable goes in, not after.
-fn laser_status(dac: Option<bool>, armed: bool) -> (&'static str, rustjay_gui::egui_widgets::PillState) {
+fn laser_status(
+    dac: Option<bool>,
+    armed: bool,
+) -> (&'static str, rustjay_gui::egui_widgets::PillState) {
     use rustjay_gui::egui_widgets::PillState;
     match (dac, armed) {
         (_, true) => ("ARMED", PillState::Offline),
@@ -681,7 +695,10 @@ impl LaserTab {
         for info in &self.dac.found {
             let chosen = self.dac.chosen.as_deref() == Some(info.id.as_str());
             if ui
-                .selectable_label(chosen, format!("{} — {}", info.name, info.kind.display_name()))
+                .selectable_label(
+                    chosen,
+                    format!("{} — {}", info.name, info.kind.display_name()),
+                )
                 .clicked()
             {
                 self.dac.chosen = Some(info.id.clone());
@@ -690,8 +707,10 @@ impl LaserTab {
         if let Some(id) = self.dac.chosen.clone() {
             ui.horizontal(|ui| {
                 if self.dac.output.is_none() && ui.button("Connect").clicked() {
-                    match rustjay_laser::dac::DacOutput::open(id.as_str(), self.pending.points_per_second)
-                    {
+                    match rustjay_laser::dac::DacOutput::open(
+                        id.as_str(),
+                        self.pending.points_per_second,
+                    ) {
                         Ok(output) => {
                             // The DAC's own arm mirrors the deck's gate; both
                             // have to agree before light leaves the projector.
@@ -707,7 +726,11 @@ impl LaserTab {
                     self.dac.output = None; // dropping stops the stream
                 }
                 if let Some(output) = &self.dac.output {
-                    let state = if output.connected() { "connected" } else { "lost" };
+                    let state = if output.connected() {
+                        "connected"
+                    } else {
+                        "lost"
+                    };
                     ui.label(egui::RichText::new(state).size(11.0).weak());
                 }
             });
@@ -723,7 +746,11 @@ impl LaserTab {
         ui.separator();
         ui.label(egui::RichText::new("Calibrate with a camera").strong());
 
-        let running = self.calib.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let running = self
+            .calib
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
         if !running {
             ui.label(
                 egui::RichText::new(
@@ -781,8 +808,14 @@ mod tests {
     #[test]
     fn armed_reads_red_with_or_without_a_dac() {
         assert_eq!(laser_status(None, true), ("ARMED", PillState::Offline));
-        assert_eq!(laser_status(Some(true), true), ("ARMED", PillState::Offline));
-        assert_eq!(laser_status(Some(false), true), ("ARMED", PillState::Offline));
+        assert_eq!(
+            laser_status(Some(true), true),
+            ("ARMED", PillState::Offline)
+        );
+        assert_eq!(
+            laser_status(Some(false), true),
+            ("ARMED", PillState::Offline)
+        );
         assert_eq!(laser_status(None, false), ("NO DAC", PillState::Neutral));
         assert_eq!(laser_status(Some(false), false), ("LOST", PillState::Warn));
         assert_eq!(laser_status(Some(true), false), ("SAFE", PillState::Online));

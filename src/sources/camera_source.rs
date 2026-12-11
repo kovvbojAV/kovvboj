@@ -244,10 +244,11 @@ impl Drop for CameraSource {
             // Remove from map so the session is dropped and the webcam stops.
             if Arc::strong_count(entry) <= 2
                 && let Some(session) = guard.remove(&self.device_index)
-                    && let Ok(mut s) = session.lock() {
-                        s.manager.stop();
-                        log::info!("CameraSource stopped webcam {}", self.device_index);
-                    }
+                && let Ok(mut s) = session.lock()
+            {
+                s.manager.stop();
+                log::info!("CameraSource stopped webcam {}", self.device_index);
+            }
         }
     }
 }
@@ -258,18 +259,21 @@ impl EffectInstance for CameraSource {
         if !self.started {
             if !session.manager.is_active() {
                 match session
-                        .manager
-                        .start_webcam(self.device_index, self.width, self.height, 30)
-                { Err(e) => {
-                    log::warn!(
-                        "CameraSource failed to start webcam {}: {}",
-                        self.device_index,
-                        e
-                    );
-                } _ => {
-                    self.started = true;
-                    log::info!("CameraSource started webcam {}", self.device_index);
-                }}
+                    .manager
+                    .start_webcam(self.device_index, self.width, self.height, 30)
+                {
+                    Err(e) => {
+                        log::warn!(
+                            "CameraSource failed to start webcam {}: {}",
+                            self.device_index,
+                            e
+                        );
+                    }
+                    _ => {
+                        self.started = true;
+                        log::info!("CameraSource started webcam {}", self.device_index);
+                    }
+                }
             } else {
                 self.started = true;
                 log::info!("CameraSource joined existing webcam {}", self.device_index);
@@ -398,8 +402,14 @@ mod tests {
 
         // A new frame reaches both again.
         cache.store(vec![4, 5, 6]);
-        assert_eq!(cache.take_if_new(&mut deck_a).as_deref(), Some(&vec![4, 5, 6]));
-        assert_eq!(cache.take_if_new(&mut deck_b).as_deref(), Some(&vec![4, 5, 6]));
+        assert_eq!(
+            cache.take_if_new(&mut deck_a).as_deref(),
+            Some(&vec![4, 5, 6])
+        );
+        assert_eq!(
+            cache.take_if_new(&mut deck_b).as_deref(),
+            Some(&vec![4, 5, 6])
+        );
     }
 
     /// A deck joining late must not wait for the *next* frame to appear.

@@ -179,7 +179,9 @@ fn ensure_decks(mixer: &mut Mixer) {
     // vanished because it was emptied took the crossfader with it.
     for (uuid, name) in [(DECK_A, "Deck A"), (DECK_B, "Deck B")] {
         if !mixer.groups.iter().any(|g| g.uuid == uuid) {
-            mixer.groups.push(rustjay_mixer::ChannelGroup::new(uuid, name));
+            mixer
+                .groups
+                .push(rustjay_mixer::ChannelGroup::new(uuid, name));
             mixer.invalidate_composite_cache();
         }
     }
@@ -1298,7 +1300,10 @@ fn build_dmx_sender(
 /// takes; `None` while no output carries it, or before the first readback.
 /// `frame` without `skip`'s universes, so its sender stops sending them.
 #[cfg(feature = "projection")]
-fn without_universes(frame: &rustjay_lighting::DmxFrame, skip: &[u16]) -> rustjay_lighting::DmxFrame {
+fn without_universes(
+    frame: &rustjay_lighting::DmxFrame,
+    skip: &[u16],
+) -> rustjay_lighting::DmxFrame {
     let mut kept = rustjay_lighting::DmxFrame::new();
     for (universe, data) in frame.iter().filter(|(u, _)| !skip.contains(u)) {
         kept.set(universe, *data);
@@ -1362,7 +1367,10 @@ fn sample_led_map(
         return None;
     };
     map.set_placement(Some(quad));
-    Some((map.sample(&bgra, size[0] as usize, size[1] as usize), spans.clone()))
+    Some((
+        map.sample(&bgra, size[0] as usize, size[1] as usize),
+        spans.clone(),
+    ))
 }
 
 /// The tile an LED map is sampled through: its size in pixels (the placed
@@ -1370,8 +1378,12 @@ fn sample_led_map(
 /// on the canvas, and the quad in the tile's own 0–1 coordinates.
 #[cfg(feature = "projection")]
 fn led_tile(quad: &[[f32; 2]; 4], canvas: [u32; 2]) -> ([u32; 2], [f32; 4], [[f32; 2]; 4]) {
-    let lo = quad.iter().fold([1.0f32; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
-    let hi = quad.iter().fold([0.0f32; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+    let lo = quad
+        .iter()
+        .fold([1.0f32; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+    let hi = quad
+        .iter()
+        .fold([0.0f32; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
     let lo = lo.map(|v| v.clamp(0.0, 1.0));
     let hi = [hi[0].clamp(lo[0], 1.0), hi[1].clamp(lo[1], 1.0)];
     let span = [(hi[0] - lo[0]).max(1e-6), (hi[1] - lo[1]).max(1e-6)];
@@ -1744,7 +1756,10 @@ fn load_scene_or_backup(ws: &crate::persistence::Workspace) -> (Option<Scene>, O
             if scene.topology.as_ref().is_some_and(usable_topology) {
                 return (Some(scene), None);
             }
-            (Some(scene), "predates layers and cannot be loaded by this build".to_string())
+            (
+                Some(scene),
+                "predates layers and cannot be loaded by this build".to_string(),
+            )
         }
         Err(e) => {
             log::warn!("[Workspace] failed to load scene: {e}");
@@ -1835,9 +1850,7 @@ pub(crate) fn plan_layers(
                 // rather than rebuild on a missing bookkeeping entry.
                 Some((_, entry)) => LayerPlan::Keep {
                     uuid: d.uuid.clone(),
-                    swap_source: entry
-                        .as_ref()
-                        .is_some_and(|e| !same_resource(e, &d.source)),
+                    swap_source: entry.as_ref().is_some_and(|e| !same_resource(e, &d.source)),
                 },
                 None => LayerPlan::Build {
                     uuid: d.uuid.clone(),
@@ -1982,8 +1995,13 @@ impl EffectInstance for MissingEffect {
         _engine: &EngineState,
     ) {
         if let Some(input) = inputs.first() {
-            self.blit
-                .blit(ctx.device, ctx.encoder, input.view, target.view, ctx.vertex_buffer);
+            self.blit.blit(
+                ctx.device,
+                ctx.encoder,
+                input.view,
+                target.view,
+                ctx.vertex_buffer,
+            );
         }
     }
 }
@@ -2616,11 +2634,7 @@ fn attach_recalled(
     }
     for g in &recalled.groups {
         if !mixer.set_group_parent(&g.uuid, g.parent.as_deref()) {
-            log::warn!(
-                "[Group] '{}' could not nest inside {:?}",
-                g.name,
-                g.parent
-            );
+            log::warn!("[Group] '{}' could not nest inside {:?}", g.name, g.parent);
         }
     }
     mixer.invalidate_composite_cache();
@@ -2632,10 +2646,7 @@ fn attach_recalled(
 /// Bounded by the group count, so a corrupt parent cycle terminates instead of
 /// hanging the frame that saved it.
 #[cfg(feature = "mixer")]
-fn descendant_groups(
-    topo: &crate::scene::Topology,
-    gid: &str,
-) -> Vec<crate::scene::GroupDesc> {
+fn descendant_groups(topo: &crate::scene::Topology, gid: &str) -> Vec<crate::scene::GroupDesc> {
     let mut found: Vec<crate::scene::GroupDesc> = Vec::new();
     let mut frontier = vec![gid.to_string()];
     for _ in 0..topo.groups.len() {
@@ -2643,7 +2654,9 @@ fn descendant_groups(
             .groups
             .iter()
             .filter(|g| {
-                g.parent.as_deref().is_some_and(|p| frontier.iter().any(|f| f == p))
+                g.parent
+                    .as_deref()
+                    .is_some_and(|p| frontier.iter().any(|f| f == p))
                     && !found.iter().any(|f| f.uuid == g.uuid)
             })
             .cloned()
@@ -3211,8 +3224,7 @@ impl EffectPlugin for KovvbojRootPlugin {
             {
                 let base = engine.get_param_base("crossfader").unwrap_or(0.0);
                 let ticked = self.mixer.lock().ok().map(|mut m| {
-                    let running =
-                        m.sequencer.playing || m.auto.is_some() || m.beat_sync.is_some();
+                    let running = m.sequencer.playing || m.auto.is_some() || m.beat_sync.is_some();
                     if !(running || self.crossfade_owned) {
                         // Nobody is driving: the fader is the operator's, and
                         // the next TAKE starts from wherever they left it.
@@ -4592,7 +4604,8 @@ impl EffectPlugin for KovvbojRootPlugin {
                             let mut overlap_spans = Vec::new();
                             #[cfg(feature = "spatial")]
                             if lo.spatial.is_some() {
-                                overlap_spans.extend(state.spatial.spans(&lo.name, &lo.output_type));
+                                overlap_spans
+                                    .extend(state.spatial.spans(&lo.name, &lo.output_type));
                             }
                             if lo.led_map
                                 && let Some((_, Some((_, spans)))) = &state.led_map
@@ -4717,7 +4730,9 @@ impl EffectPlugin for KovvbojRootPlugin {
                                         .find(|p| p.id == rig.profile)
                                         .or(profiles.first())
                                 {
-                                    state.spatial.write_dmx(&mut frame, profile, lo.gamma, &rig.color);
+                                    state
+                                        .spatial
+                                        .write_dmx(&mut frame, profile, lo.gamma, &rig.color);
                                 }
                                 // A running calibration flashes these on its
                                 // own; an sACN output sending them too would
@@ -4899,9 +4914,7 @@ impl EffectPlugin for KovvbojRootPlugin {
             {
                 // `init` has no live graph to compare against, so every layer
                 // plans as a build — which is what a cold start is.
-                Some(topo) => {
-                    self.apply_topology(topo, device, queue, &Default::default())
-                }
+                Some(topo) => self.apply_topology(topo, device, queue, &Default::default()),
                 None => self.build_default_graph(device, queue),
             }
 
@@ -5290,17 +5303,18 @@ mod tests {
             }],
             ..Default::default()
         };
-        let layout = rustjay_projection::AtlasLayout::from_segments(vec![(
-            [1, 1],
-            [0.0, 0.0, 1.0, 1.0],
-        )]);
+        let layout =
+            rustjay_projection::AtlasLayout::from_segments(vec![([1, 1], [0.0, 0.0, 1.0, 1.0])]);
         let frame = build_dmx_frame(
             &output,
             &crate::stage::builtin_fixture_profiles(),
             &[0, 0, 255, 255],
             &layout,
         );
-        assert_eq!(&frame.get(0).expect("Art-Net universe 0")[..3], &[255, 0, 0]);
+        assert_eq!(
+            &frame.get(0).expect("Art-Net universe 0")[..3],
+            &[255, 0, 0]
+        );
         assert!(frame.get(1).is_none());
     }
 
@@ -5376,7 +5390,10 @@ mod tests {
         let mut mixer = Mixer::new();
         let ch = layer_or_placeholder(&desc, Err(anyhow::anyhow!("no such file")), &mut missing);
         assert_eq!(ch.uuid, "clip1");
-        assert!(missing.contains("clip1"), "the layer is flagged, not dropped");
+        assert!(
+            missing.contains("clip1"),
+            "the layer is flagged, not dropped"
+        );
         mixer.add_channel(ch).unwrap();
         let mut sources = std::collections::HashMap::new();
         sources.insert(desc.uuid.clone(), desc.source.clone());
@@ -5476,7 +5493,10 @@ mod tests {
         const LUMA: &str = r#"{"NAME":"luma","TYPE":"image"}"#;
         const PROGRESS: &str = r#"{"NAME":"progress","TYPE":"float","DEFAULT":0}"#;
         let shader = |inputs: &[&str]| {
-            format!("/*{{\"INPUTS\":[{}]}}*/\nvoid main() {{}}\n", inputs.join(","))
+            format!(
+                "/*{{\"INPUTS\":[{}]}}*/\nvoid main() {{}}\n",
+                inputs.join(",")
+            )
         };
         assert!(is_transition(&shader(&[START, END, PROGRESS])));
         // A filter: one image.
@@ -6210,7 +6230,8 @@ mod take_tests {
     fn mixer_at(x: f32) -> Mixer {
         let mut m = Mixer::new();
         m.use_crossfader = false;
-        m.add_channel(Channel::new("a", "a", Box::new(Stub))).unwrap();
+        m.add_channel(Channel::new("a", "a", Box::new(Stub)))
+            .unwrap();
         m.crossfader = x;
         m
     }
@@ -6243,7 +6264,10 @@ mod take_tests {
         m.sequencer.playing = true;
         m.beat_sync = Some(rustjay_mixer::BeatSyncCrossfade::new(0.0, 4.0));
         take(&mut m, 1.0);
-        assert!(!m.sequencer.playing, "the sequencer outranks auto in the tick");
+        assert!(
+            !m.sequencer.playing,
+            "the sequencer outranks auto in the tick"
+        );
         assert!(m.beat_sync.is_none());
         assert!(m.auto.is_some());
     }
@@ -6290,7 +6314,12 @@ mod grouping_inside_a_deck_tests {
             .expect("two members is enough");
 
         assert_eq!(
-            m.groups.iter().find(|g| g.uuid == gid).unwrap().parent.as_deref(),
+            m.groups
+                .iter()
+                .find(|g| g.uuid == gid)
+                .unwrap()
+                .parent
+                .as_deref(),
             Some(DECK_A),
             "the new group hangs off the deck its members were on"
         );
@@ -6335,14 +6364,24 @@ mod grouping_inside_a_deck_tests {
             .group_channels("inner", "Inner", &["a".into(), "b".into()])
             .unwrap();
         assert_eq!(
-            m.groups.iter().find(|g| g.uuid == inner).unwrap().parent.as_deref(),
+            m.groups
+                .iter()
+                .find(|g| g.uuid == inner)
+                .unwrap()
+                .parent
+                .as_deref(),
             Some(outer.as_str()),
             "a group made from one group's members nests inside it"
         );
 
         m.ungroup(&outer);
         assert_eq!(
-            m.groups.iter().find(|g| g.uuid == inner).unwrap().parent.as_deref(),
+            m.groups
+                .iter()
+                .find(|g| g.uuid == inner)
+                .unwrap()
+                .parent
+                .as_deref(),
             Some(DECK_A),
             "the inner group must not be left pointing at a group that is gone"
         );
@@ -6356,7 +6395,9 @@ mod grouping_inside_a_deck_tests {
 
         // And the check only means anything with decks configured.
         let mut plain = Mixer::new();
-        plain.add_channel(Channel::new("x", "x", Box::new(Stub))).unwrap();
+        plain
+            .add_channel(Channel::new("x", "x", Box::new(Stub)))
+            .unwrap();
         assert!(plain.channels_off_deck().is_empty());
     }
 }
@@ -6442,7 +6483,11 @@ mod recall_tests {
             .filter(|l| members.contains(&&l.uuid))
             .cloned()
             .collect();
-        assert_eq!(names(&layers), ["L1", "L2", "L3", "L4"], "captured bottom-first");
+        assert_eq!(
+            names(&layers),
+            ["L1", "L2", "L3", "L4"],
+            "captured bottom-first"
+        );
         let saved = crate::scene::SavedGroup::capture(
             "Deck".into(),
             g,

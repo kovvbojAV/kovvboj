@@ -53,7 +53,8 @@ pub fn export(workspace: &Path, out: &Path) -> anyhow::Result<()> {
                 return None;
             }
         }
-        let rel = Path::new(ASSETS).join(name);
+        // `/` on every platform: the bundle may be imported on another OS.
+        let rel = PathBuf::from(format!("{ASSETS}/{}", name.to_string_lossy()));
         packed.insert(src, rel.clone());
         Some(rel)
     })?;
@@ -91,14 +92,21 @@ pub fn import(archive: &Path) -> anyhow::Result<PathBuf> {
     ])?;
 
     // Point the packed paths at the copies that just landed. Absolute, so they
-    // survive the app being launched from anywhere.
-    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    // survive the app being launched from anywhere; not canonical, which on
+    // Windows means a `\\?\` path that not every tool takes.
+    let dir = std::path::absolute(&dir).unwrap_or(dir);
     let assets = dir.join(ASSETS);
     rewrite_paths(&dir, &mut |path| {
+        // Bundles exported on Windows before paths were `/`-separated.
+        let path = PathBuf::from(path.to_string_lossy().replace('\\', "/"));
         let name = path.strip_prefix(ASSETS).ok()?;
         Some(assets.join(name))
     })?;
-    log::info!("[Bundle] imported {} to {}", archive.display(), dir.display());
+    log::info!(
+        "[Bundle] imported {} to {}",
+        archive.display(),
+        dir.display()
+    );
     Ok(dir)
 }
 
@@ -108,10 +116,7 @@ pub fn import(archive: &Path) -> anyhow::Result<PathBuf> {
 /// Works on the JSON rather than the typed scene: every path in a scene, saved
 /// layer, chain or group sits under a `"path"` key, so one walk covers all four
 /// and keeps covering them as those structs grow.
-fn rewrite_paths(
-    dir: &Path,
-    f: &mut impl FnMut(&Path) -> Option<PathBuf>,
-) -> anyhow::Result<()> {
+fn rewrite_paths(dir: &Path, f: &mut impl FnMut(&Path) -> Option<PathBuf>) -> anyhow::Result<()> {
     let mut files = vec![dir.join("scene.json")];
     for sub in ["layers", "chains", "groups"] {
         if let Ok(entries) = std::fs::read_dir(dir.join(sub)) {
@@ -216,10 +221,16 @@ mod tests {
             r#"{"topology":{"layers":[{"source":{"path":"clip.mov"},"fx":[{"path":"blur.fs"}]}]}}"#,
         )
         .unwrap();
-        std::fs::write(dir.join("layers").join("a.json"), r#"{"layer":{"source":{"path":"clip.mov"}}}"#)
-            .unwrap();
+        std::fs::write(
+            dir.join("layers").join("a.json"),
+            r#"{"layer":{"source":{"path":"clip.mov"}}}"#,
+        )
+        .unwrap();
 
-        rewrite_paths(&dir, &mut |p| Some(Path::new(ASSETS).join(p))).unwrap();
+        rewrite_paths(&dir, &mut |p| {
+            Some(PathBuf::from(format!("{ASSETS}/{}", p.display())))
+        })
+        .unwrap();
 
         let scene = std::fs::read_to_string(dir.join("scene.json")).unwrap();
         assert!(scene.contains("assets/clip.mov"), "{scene}");
@@ -259,8 +270,11 @@ mod tests {
         let scene = std::fs::read_to_string(imported.join("scene.json")).unwrap();
         let packed = imported.join(ASSETS).join("clip.mov");
         assert!(packed.is_file(), "asset not unpacked: {}", packed.display());
-        assert!(
-            scene.contains(&*packed.to_string_lossy()),
+        // Parsed, not searched: JSON escapes a Windows path's backslashes.
+        let json: serde_json::Value = serde_json::from_str(&scene).unwrap();
+        assert_eq!(
+            json["topology"]["layers"][0]["source"]["path"].as_str(),
+            Some(&*packed.to_string_lossy()),
             "scene still points elsewhere: {scene}"
         );
 
