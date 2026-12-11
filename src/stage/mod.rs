@@ -1026,6 +1026,9 @@ pub struct KovvbojHeadlessConfig {
     /// is free and idempotent; a recording creates a file and fills a disk.
     #[serde(skip)]
     pub recording: bool,
+    /// Whether a `Recording` output takes in the audio window's input too.
+    #[serde(default)]
+    pub record_audio: bool,
     /// Which `v4l2loopback` node an `OutputType::V4l2` output writes to.
     /// Empty = the default in `v4l2_device_path`. Kept on every platform, not
     /// behind `cfg(linux)`, so a set saved on Linux round-trips through macOS
@@ -1050,6 +1053,7 @@ impl Default for KovvbojHeadlessConfig {
             surface_index: None,
             output_type: OutputType::Display,
             recording: false,
+            record_audio: false,
             v4l2_device: String::new(),
             pushed: false,
         }

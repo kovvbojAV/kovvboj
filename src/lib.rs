@@ -535,6 +535,10 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "mixer")]
     pub audio_routing_snapshot: rustjay_core::AudioRoutingState,
+    /// The audio window's input, as the engine opened it, refreshed in
+    /// `prepare()`: what a headless recording with audio takes in.
+    #[serde(skip)]
+    pub audio_input: Option<String>,
     /// Library entry ids the user starred; these sort to the top of their
     /// category. Persisted to `.kovvboj/favourites.json` as they are toggled.
     #[serde(skip)]
@@ -1184,6 +1188,7 @@ impl Default for KovvbojAppState {
             param_snapshot: std::collections::HashMap::new(),
             #[cfg(feature = "mixer")]
             audio_routing_snapshot: rustjay_core::AudioRoutingState::default(),
+            audio_input: None,
             favourites: std::collections::HashSet::new(),
             library_folders: Vec::new(),
             #[cfg(feature = "mixer")]
@@ -3479,6 +3484,9 @@ impl EffectPlugin for KovvbojRootPlugin {
             // frame, no allocation otherwise. The save paths read this.
             // Cheap: a handful of routes and some floats.
             state.audio_routing_snapshot = engine.audio_routing.clone();
+            if state.audio_input != engine.audio.selected_device {
+                state.audio_input = engine.audio.selected_device.clone();
+            }
 
             if state.param_bases_cache != engine.custom_param_bases {
                 state.param_bases_cache = engine.custom_param_bases.clone();
@@ -4442,9 +4450,22 @@ impl EffectPlugin for KovvbojRootPlugin {
                             let (path, codec) = state
                                 .workspace
                                 .next_recording(&format!("headless_{i}_{}", hl.name));
-                            if let Err(e) =
-                                sub.start_headless_recording(idx, &path, fps, codec.into())
-                            {
+                            let audio = hl
+                                .record_audio
+                                .then(|| engine.audio.selected_device.clone())
+                                .flatten();
+                            if hl.record_audio && audio.is_none() {
+                                log::warn!(
+                                    "[Kovvboj] headless {i} records audio, but the audio window has no input open — recording silent"
+                                );
+                            }
+                            if let Err(e) = sub.start_headless_recording(
+                                idx,
+                                &path,
+                                fps,
+                                codec.into(),
+                                audio.as_deref(),
+                            ) {
                                 log::error!(
                                     "[Kovvboj] Failed to start headless {i} recording: {e}"
                                 );
