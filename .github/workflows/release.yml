@@ -225,7 +225,7 @@ jobs:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           generate_release_notes: true
           body: |
-            Built with all features (NDI, Ableton Link, Pro DJ Link, HAP, REST API, …).
+            Built with all features (NDI, Ableton Link, Pro DJ Link, HAP, REST API, the 3D layer, …).
             The NDI runtime is bundled. NDI® is a registered trademark of Vizrt NDI AB.
             macOS and Windows packages include FFmpeg, recording tools and all.
             Linux builds use the distro's FFmpeg: install the `ffmpeg` package (it brings the libraries and the recording tools).

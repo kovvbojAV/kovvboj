@@ -4,6 +4,14 @@ linker = "aarch64-linux-gnu-gcc"
 [target.armv7-unknown-linux-gnueabihf]
 linker = "arm-linux-gnueabihf-gcc"
 
+# bindgen runs libclang inside a build script's main thread, and MSVC gives a
+# main thread 1 MB of stack: ffmpeg-sys-next 9.1's bindings overflowed it
+# (STATUS_STACK_OVERFLOW in the 0.3.0 release dry run; 9.1 is needed for
+# Homebrew's FFmpeg 9.1 on macOS). A native build applies this to build scripts
+# too, so every Windows binary gets 8 MB.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/STACK:8388608"]
+
 # Force Ninja generator so cmake (used by rusty_link/Ableton Link) never tries
 # to auto-detect a Visual Studio generator. Without this, the cmake crate picks
 # the generator based on the highest VS version installed; if that version is
