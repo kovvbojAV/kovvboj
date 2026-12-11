@@ -60,34 +60,39 @@ fn main() -> anyhow::Result<()> {
             plugin,
             Box::new(kovvboj::shell::KovvbojShell::new()),
             move |sub| {
-            for (i, proj) in stage.projectors.iter().enumerate() {
-                if !proj.enabled {
-                    continue;
+                for (i, proj) in stage.projectors.iter().enumerate() {
+                    if !proj.enabled {
+                        continue;
+                    }
+                    let attrs = rustjay_engine::window_attributes()
+                        .with_title(format!("KOVVBOJ Projector {} - {}", i + 1, proj.name))
+                        .with_inner_size(winit::dpi::LogicalSize::new(proj.width, proj.height));
+                    if let Some(monitor_idx) = proj.fullscreen_monitor {
+                        log::info!(
+                            "[Projector {}] requested fullscreen on monitor {}",
+                            i,
+                            monitor_idx
+                        );
+                    }
+                    let d = dome_sync.clone();
+                    let e = edge_blend_sync.clone();
+                    let s = source_syncs.get(i).cloned().unwrap_or_else(|| {
+                        std::sync::Arc::new(std::sync::Mutex::new(
+                            kovvboj::stage::SourceSync::default(),
+                        ))
+                    });
+                    let r = rotation_syncs.get(i).cloned().unwrap_or_else(|| {
+                        std::sync::Arc::new(std::sync::Mutex::new(
+                            rustjay_projection::RotationSync::default(),
+                        ))
+                    });
+                    sub.add_projector(attrs, proj.fullscreen_monitor, move |device, format| {
+                        kovvboj::stage::projector_stages(device, format, &s, &d, &e, &r)
+                    });
                 }
-                let attrs = rustjay_engine::window_attributes()
-                    .with_title(format!("KOVVBOJ Projector {} - {}", i + 1, proj.name))
-                    .with_inner_size(winit::dpi::LogicalSize::new(proj.width, proj.height));
-                if let Some(monitor_idx) = proj.fullscreen_monitor {
-                    log::info!(
-                        "[Projector {}] requested fullscreen on monitor {}",
-                        i,
-                        monitor_idx
-                    );
-                }
-                let d = dome_sync.clone();
-                let e = edge_blend_sync.clone();
-                let s = source_syncs.get(i).cloned().unwrap_or_else(|| {
-                    std::sync::Arc::new(std::sync::Mutex::new(kovvboj::stage::SourceSync::default()))
-                });
-                let r = rotation_syncs.get(i).cloned().unwrap_or_else(|| {
-                    std::sync::Arc::new(std::sync::Mutex::new(rustjay_projection::RotationSync::default()))
-                });
-                sub.add_projector(attrs, proj.fullscreen_monitor, move |device, format| {
-                    kovvboj::stage::projector_stages(device, format, &s, &d, &e, &r)
-                });
-            }
-            log::info!("Queued {} projector window(s)", sub.pending_len());
-        })
+                log::info!("Queued {} projector window(s)", sub.pending_len());
+            },
+        )
     }
     #[cfg(all(feature = "egui", feature = "mixer", not(feature = "projection")))]
     {

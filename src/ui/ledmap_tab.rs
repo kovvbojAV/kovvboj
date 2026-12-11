@@ -6,8 +6,8 @@
 //! [`LedMapTab::pump`]; the calibration logic is `rustjay-ledmap`. See
 //! `crates/rustjay-ledmap/DESIGN.md`.
 
-use std::sync::mpsc::Receiver;
 use std::sync::Mutex;
+use std::sync::mpsc::Receiver;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustjay_engine::prelude::*;
@@ -108,7 +108,12 @@ impl LedMapTab {
         // Subtract an ambient reference (LEDs held off first) so static room
         // lights don't dominate detection — matches ledmap-studio.
         let session = CalibrationSession::with_background_subtraction(cal, self.hold_frames);
-        *self.run.lock().unwrap() = Some(Run { dmx, _cam: cam, rx, session });
+        *self.run.lock().unwrap() = Some(Run {
+            dmx,
+            _cam: cam,
+            rx,
+            session,
+        });
         self.saved_path = None;
         self.status = "Calibrating…".into();
     }
@@ -239,12 +244,23 @@ impl AnyEguiTab for LedMapTab {
                 ui.end_row();
             });
             ui.add_space(8.0);
-            if super::icons::icon_text_button(ui, super::icons::Icon::Play, "Start calibration", egui::Vec2::ZERO).clicked() {
+            if super::icons::icon_text_button(
+                ui,
+                super::icons::Icon::Play,
+                "Start calibration",
+                egui::Vec2::ZERO,
+            )
+            .clicked()
+            {
                 self.start();
             }
         } else {
             let (step, total, done, capturing_ref) = self.pump();
-            let frac = if total > 0 { step as f32 / total as f32 } else { 0.0 };
+            let frac = if total > 0 {
+                step as f32 / total as f32
+            } else {
+                0.0
+            };
             let label = if capturing_ref {
                 "Hold still — capturing reference…".to_string()
             } else {
@@ -252,7 +268,14 @@ impl AnyEguiTab for LedMapTab {
             };
             ui.add(egui::ProgressBar::new(frac).text(label));
             ui.add_space(8.0);
-            if super::icons::icon_text_button(ui, super::icons::Icon::Stop, "Stop", egui::Vec2::ZERO).clicked() {
+            if super::icons::icon_text_button(
+                ui,
+                super::icons::Icon::Stop,
+                "Stop",
+                egui::Vec2::ZERO,
+            )
+            .clicked()
+            {
                 self.stop();
             }
             if done {
@@ -267,9 +290,11 @@ impl AnyEguiTab for LedMapTab {
         if let Some(p) = &self.saved_path {
             ui.label(egui::RichText::new(format!("Saved → {p}")).color(egui::Color32::GREEN));
             ui.label(
-                egui::RichText::new("Load it under STAGE → Lighting, then turn the strip on in OUTPUT.")
-                    .size(11.0)
-                    .weak(),
+                egui::RichText::new(
+                    "Load it under STAGE → Lighting, then turn the strip on in OUTPUT.",
+                )
+                .size(11.0)
+                .weak(),
             );
         }
     }

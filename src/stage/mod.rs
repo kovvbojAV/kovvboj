@@ -1319,7 +1319,11 @@ pub fn led_map_spans(
     let mut spans: Vec<rustjay_lighting::PatchSpan> = Vec::new();
     for led in &map.leds {
         // The sampler writes only these letters, and nothing past ch 512.
-        let count = led.order.chars().filter(|c| "RGBW".contains(c.to_ascii_uppercase())).count();
+        let count = led
+            .order
+            .chars()
+            .filter(|c| "RGBW".contains(c.to_ascii_uppercase()))
+            .count();
         let start = led.channel.max(1);
         if count == 0 || start > 512 {
             continue;
@@ -1360,7 +1364,11 @@ pub fn overlay(
 /// address, sends to the protocol's broadcast or multicast).
 pub fn lighting_destination(output: &LightingOutput) -> (OutputType, String) {
     let ip = output.transport.dest_ip.trim();
-    let ip = if ip.parse::<std::net::Ipv4Addr>().is_ok() { ip } else { "" };
+    let ip = if ip.parse::<std::net::Ipv4Addr>().is_ok() {
+        ip
+    } else {
+        ""
+    };
     (output.output_type.clone(), ip.to_string())
 }
 
@@ -1371,7 +1379,11 @@ pub fn lighting_destination(output: &LightingOutput) -> (OutputType, String) {
 // ponytail: a broadcast and a unicast to a node on the same network collide
 // too, and so may Art-Net and sACN on one node; add when that bites.
 pub fn patch_warnings(
-    devices: &[(String, (OutputType, String), Vec<rustjay_lighting::PatchSpan>)],
+    devices: &[(
+        String,
+        (OutputType, String),
+        Vec<rustjay_lighting::PatchSpan>,
+    )],
 ) -> Vec<String> {
     let mut warnings = Vec::new();
     for (name, _, spans) in devices {
@@ -1705,7 +1717,11 @@ impl rustjay_projection::ProjectionStage for KovvbojSurfacesStage {
                 self.last_version = Some(g.version);
                 // Nothing published yet (the first frames) draws the master.
                 let fallback = [SurfaceLayer::default()];
-                let layers = if g.layers.is_empty() { &fallback[..] } else { &g.layers[..] };
+                let layers = if g.layers.is_empty() {
+                    &fallback[..]
+                } else {
+                    &g.layers[..]
+                };
                 self.slots.truncate(layers.len());
                 for (i, layer) in layers.iter().enumerate() {
                     match self.slots.get_mut(i) {
@@ -1755,7 +1771,11 @@ pub fn projector_stages(
         // Dome reprojects the master; surfaces then sample it like any input.
         Box::new(KovvbojDomeStage::new(device, format, dome.clone())),
         Box::new(KovvbojSurfacesStage::new(format, source.clone())),
-        Box::new(KovvbojEdgeBlendStage::new(device, format, edge_blend.clone())),
+        Box::new(KovvbojEdgeBlendStage::new(
+            device,
+            format,
+            edge_blend.clone(),
+        )),
         Box::new(rustjay_projection::RotationStage::new(
             device,
             format,
@@ -2099,9 +2119,15 @@ impl rustjay_projection::ProjectionStage for DeckPopoutStage {
         output: &wgpu::TextureView,
         _output_size: [u32; 2],
     ) {
-        let source = self.source.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let source = self
+            .source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         match source {
-            Some(view) => self.blit.blit(ctx.device, ctx.encoder, &view, output, &self.quad),
+            Some(view) => self
+                .blit
+                .blit(ctx.device, ctx.encoder, &view, output, &self.quad),
             // A deck with nothing rendering shows black, not whatever the
             // surface last held.
             None => {
@@ -2164,7 +2190,10 @@ mod tests {
         let mut frame = rustjay_lighting::DmxFrame::new();
         frame.universe_mut(1)[9..12].copy_from_slice(&[5, 5, 5]);
         overlay(&mut frame, &src, &spans);
-        assert_eq!(&frame.get(1).unwrap()[..12], &[7, 7, 7, 7, 7, 7, 7, 7, 7, 5, 5, 5]);
+        assert_eq!(
+            &frame.get(1).unwrap()[..12],
+            &[7, 7, 7, 7, 7, 7, 7, 7, 7, 5, 5, 5]
+        );
         assert_eq!(&frame.get(2).unwrap()[..4], &[8, 8, 8, 0]);
     }
 
@@ -2185,7 +2214,10 @@ mod tests {
             panic!("one output, got {}", stage.lighting_outputs.len());
         };
         assert!(led.led_map && led.enabled && led.segments.is_empty());
-        assert_eq!((led.output_type.clone(), led.transport.priority), (OutputType::Sacn, 150));
+        assert_eq!(
+            (led.output_type.clone(), led.transport.priority),
+            (OutputType::Sacn, 150)
+        );
         assert!(!stage.led_surface.unwrap().enabled);
     }
 
@@ -2203,7 +2235,11 @@ mod tests {
         let broadcast = (OutputType::ArtNet, String::new());
         let node = (OutputType::ArtNet, "10.0.0.7".to_string());
         let warnings = patch_warnings(&[
-            ("A".into(), broadcast.clone(), vec![span("Truss", 1, 1, 90), span("3D LED_00", 1, 80, 170)]),
+            (
+                "A".into(),
+                broadcast.clone(),
+                vec![span("Truss", 1, 1, 90), span("3D LED_00", 1, 80, 170)],
+            ),
             ("B".into(), broadcast, vec![span("Floor", 1, 300, 400)]),
             ("C".into(), node, vec![span("Wall", 1, 1, 90)]),
         ]);
@@ -2237,7 +2273,10 @@ mod tests {
     fn artnet_patch_display_starts_at_universe_zero_and_wraps_to_one() {
         let spans = lighting_segment_spans(&OutputType::ArtNet, "bar", "segment", 0, 510, 3, 2);
         assert_eq!(spans.len(), 2);
-        assert_eq!((spans[0].universe, spans[0].start, spans[0].end), (0, 510, 512));
+        assert_eq!(
+            (spans[0].universe, spans[0].start, spans[0].end),
+            (0, 510, 512)
+        );
         assert_eq!((spans[1].universe, spans[1].start, spans[1].end), (1, 1, 3));
     }
 
@@ -2250,10 +2289,19 @@ mod tests {
         for (got, want) in eye.iter().zip([5.0, 4.0, 7.0]) {
             assert!((got - want).abs() < 1e-4, "default eye {eye:?}");
         }
-        let turned = OrbitCamera { yaw: 2.0, pitch: -0.3, target: [1.0, 2.0, 3.0], ..cam };
+        let turned = OrbitCamera {
+            yaw: 2.0,
+            pitch: -0.3,
+            target: [1.0, 2.0, 3.0],
+            ..cam
+        };
         let e = turned.eye();
         let d = ((e[0] - 1.0).powi(2) + (e[1] - 2.0).powi(2) + (e[2] - 3.0).powi(2)).sqrt();
-        assert!((d - cam.distance).abs() < 1e-4, "distance {d} vs {}", cam.distance);
+        assert!(
+            (d - cam.distance).abs() < 1e-4,
+            "distance {d} vs {}",
+            cam.distance
+        );
     }
 
     fn stage_with(n: usize) -> KovvbojStage {
@@ -2285,7 +2333,11 @@ mod tests {
 
         stage.remove_surface(1);
 
-        let got: Vec<_> = stage.projectors.iter().map(|p| p.surfaces.clone()).collect();
+        let got: Vec<_> = stage
+            .projectors
+            .iter()
+            .map(|p| p.surfaces.clone())
+            .collect();
         assert_eq!(got, vec![vec![0], vec![], vec![1], vec![], vec![0, 1]]);
         assert_eq!(stage.headless_outputs[0].surface_index, Some(1));
         assert_eq!(stage.surfaces.len(), 2);
@@ -2328,12 +2380,20 @@ mod tests {
                 surfaces,
                 ..Default::default()
             };
-            stage.surfaces_for(&proj).iter().map(|s| s.name.clone()).collect()
+            stage
+                .surfaces_for(&proj)
+                .iter()
+                .map(|s| s.name.clone())
+                .collect()
         };
         assert_eq!(names(vec![2, 0]), ["Surface 3", "Surface 1"]);
         assert_eq!(names(vec![7, 1]), ["Surface 2"]);
         assert_eq!(names(vec![]), ["Surface 1"]);
-        assert!(KovvbojStage::new().surfaces_for(&KovvbojProjector::default()).is_empty());
+        assert!(
+            KovvbojStage::new()
+                .surfaces_for(&KovvbojProjector::default())
+                .is_empty()
+        );
     }
 
     /// Sets saved when a projector had one optional surface still load.
@@ -2345,7 +2405,9 @@ mod tests {
             let map = obj.as_object_mut().unwrap();
             map.remove("surfaces");
             map.insert(key.into(), v);
-            serde_json::from_value::<KovvbojProjector>(obj).unwrap().surfaces
+            serde_json::from_value::<KovvbojProjector>(obj)
+                .unwrap()
+                .surfaces
         };
         assert_eq!(with("surface_index", serde_json::json!(2)), [2]);
         assert!(with("surface_index", serde_json::Value::Null).is_empty());

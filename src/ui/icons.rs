@@ -100,7 +100,9 @@ fn strokes(icon: Icon) -> &'static Strokes {
 
 fn parse(svg: &str) -> Strokes {
     let mut out = Strokes::new();
-    if let Ok(tree) = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()) {
+    if let Ok(tree) =
+        usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default())
+    {
         walk(tree.root(), &mut out);
     }
     out
@@ -148,12 +150,21 @@ fn flatten(path: &usvg::tiny_skia_path::Path, out: &mut Strokes) {
                 for i in 1..=6 {
                     let t = i as f32 / 6.0;
                     let u = 1.0 - t;
-                    cur.push((last.to_vec2() * (u * u) + c.to_vec2() * (2.0 * u * t) + p.to_vec2() * (t * t)).to_pos2());
+                    cur.push(
+                        (last.to_vec2() * (u * u)
+                            + c.to_vec2() * (2.0 * u * t)
+                            + p.to_vec2() * (t * t))
+                            .to_pos2(),
+                    );
                 }
                 last = p;
             }
             Seg::CubicTo(c1, c2, p) => {
-                let (c1, c2, p) = (egui::pos2(c1.x, c1.y), egui::pos2(c2.x, c2.y), egui::pos2(p.x, p.y));
+                let (c1, c2, p) = (
+                    egui::pos2(c1.x, c1.y),
+                    egui::pos2(c2.x, c2.y),
+                    egui::pos2(p.x, p.y),
+                );
                 for i in 1..=10 {
                     let t = i as f32 / 10.0;
                     let u = 1.0 - t;
@@ -182,7 +193,10 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
     // it greys out on a dark ground.
     let stroke = egui::Stroke::new((2.0 * scale).max(1.25), color);
     for (points, closed) in strokes(icon) {
-        let points = points.iter().map(|p| origin + p.to_vec2() * scale).collect();
+        let points = points
+            .iter()
+            .map(|p| origin + p.to_vec2() * scale)
+            .collect();
         painter.add(if *closed {
             egui::Shape::closed_line(points, stroke)
         } else {
@@ -239,7 +253,12 @@ fn button(ui: &mut egui::Ui, icon: Icon, label: &str, on: Option<bool>) -> egui:
             visuals.bg_stroke,
             egui::StrokeKind::Inside,
         );
-        paint(ui.painter(), rect.shrink(side * 0.22), icon, visuals.text_color());
+        paint(
+            ui.painter(),
+            rect.shrink(side * 0.22),
+            icon,
+            visuals.text_color(),
+        );
     }
     resp.on_hover_text(label)
 }
@@ -285,7 +304,12 @@ pub fn icon_text_button(
             egui::pos2(left + glyph / 2.0, rect.center().y),
             egui::vec2(glyph, glyph),
         );
-        paint(ui.painter(), glyph_rect.shrink(glyph * 0.1), icon, visuals.text_color());
+        paint(
+            ui.painter(),
+            glyph_rect.shrink(glyph * 0.1),
+            icon,
+            visuals.text_color(),
+        );
         ui.painter().galley(
             egui::pos2(left + glyph + gap, rect.center().y - galley.size().y / 2.0),
             galley,

@@ -98,7 +98,11 @@ pub fn import(archive: &Path) -> anyhow::Result<PathBuf> {
         let name = path.strip_prefix(ASSETS).ok()?;
         Some(assets.join(name))
     })?;
-    log::info!("[Bundle] imported {} to {}", archive.display(), dir.display());
+    log::info!(
+        "[Bundle] imported {} to {}",
+        archive.display(),
+        dir.display()
+    );
     Ok(dir)
 }
 
@@ -108,10 +112,7 @@ pub fn import(archive: &Path) -> anyhow::Result<PathBuf> {
 /// Works on the JSON rather than the typed scene: every path in a scene, saved
 /// layer, chain or group sits under a `"path"` key, so one walk covers all four
 /// and keeps covering them as those structs grow.
-fn rewrite_paths(
-    dir: &Path,
-    f: &mut impl FnMut(&Path) -> Option<PathBuf>,
-) -> anyhow::Result<()> {
+fn rewrite_paths(dir: &Path, f: &mut impl FnMut(&Path) -> Option<PathBuf>) -> anyhow::Result<()> {
     let mut files = vec![dir.join("scene.json")];
     for sub in ["layers", "chains", "groups"] {
         if let Ok(entries) = std::fs::read_dir(dir.join(sub)) {
@@ -216,8 +217,11 @@ mod tests {
             r#"{"topology":{"layers":[{"source":{"path":"clip.mov"},"fx":[{"path":"blur.fs"}]}]}}"#,
         )
         .unwrap();
-        std::fs::write(dir.join("layers").join("a.json"), r#"{"layer":{"source":{"path":"clip.mov"}}}"#)
-            .unwrap();
+        std::fs::write(
+            dir.join("layers").join("a.json"),
+            r#"{"layer":{"source":{"path":"clip.mov"}}}"#,
+        )
+        .unwrap();
 
         rewrite_paths(&dir, &mut |p| Some(Path::new(ASSETS).join(p))).unwrap();
 

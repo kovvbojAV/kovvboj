@@ -47,7 +47,9 @@ pub enum AppCommand {
         layer: String,
     },
     #[serde(rename = "configure_artnet")]
-    ConfigureArtNet { config: ArtNetConfig },
+    ConfigureArtNet {
+        config: ArtNetConfig,
+    },
     SaveShow,
 }
 

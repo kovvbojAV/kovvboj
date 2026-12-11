@@ -206,10 +206,7 @@ impl HapSource {
             contents: bytemuck::bytes_of(&Convert {
                 do_ycocg: f32::from(u8::from(player.codec_type() == "HapY")),
                 _pad: 0.0,
-                uv_scale: [
-                    w as f32 / pw.max(1) as f32,
-                    h as f32 / ph.max(1) as f32,
-                ],
+                uv_scale: [w as f32 / pw.max(1) as f32, h as f32 / ph.max(1) as f32],
             }),
             usage: wgpu::BufferUsages::UNIFORM,
         });
@@ -256,7 +253,6 @@ impl HapSource {
         self.out_point_key = format!("{p}out_point");
     }
 }
-
 
 impl HapSource {
     /// Move both playheads — the player's and our mirror of it — together.
@@ -343,8 +339,14 @@ impl EffectInstance for HapSource {
         // Sync stretches the in/out span to the chosen beat division, so a
         // clip loops on the bar whatever its length; Speed trims from there.
         let last_frame = (self.player.frame_count().max(1) - 1) as f32;
-        let in_point = engine.get_param(&self.in_point_key).unwrap_or(0.0).clamp(0.0, 1.0);
-        let out_point = engine.get_param(&self.out_point_key).unwrap_or(1.0).clamp(0.0, 1.0);
+        let in_point = engine
+            .get_param(&self.in_point_key)
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+        let out_point = engine
+            .get_param(&self.out_point_key)
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
         let in_frame = in_point * last_frame;
         // At least one frame of clip, however the two points are dragged.
         let out_frame = (out_point * last_frame).max(in_frame + 1.0).min(last_frame);
@@ -410,7 +412,10 @@ impl EffectInstance for HapSource {
 
         // Mirror the player's advance, then enforce the trim.
         let now = std::time::Instant::now();
-        let dt = self.last_tick.map(|t| (now - t).as_secs_f32()).unwrap_or(0.0);
+        let dt = self
+            .last_tick
+            .map(|t| (now - t).as_secs_f32())
+            .unwrap_or(0.0);
         self.last_tick = Some(now);
         if self.player.is_playing() {
             self.frame += dt * self.player.fps() * speed;

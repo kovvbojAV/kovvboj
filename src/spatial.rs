@@ -167,7 +167,9 @@ impl SpatialRuntime {
             first += row.pixels;
             let data: Vec<u8> = pixels
                 .iter()
-                .flat_map(|c| rustjay_lighting::color_pipeline(display_bgra(*c), gamma, color, profile))
+                .flat_map(|c| {
+                    rustjay_lighting::color_pipeline(display_bgra(*c), gamma, color, profile)
+                })
                 .collect();
             rustjay_lighting::pack_fixtures(frame, row.footprint, &data, row.universe, row.channel);
         }
@@ -299,7 +301,9 @@ fn load(rt: &mut SpatialRuntime, path: &str) {
         probe_preview: true,
         size: VIEW,
     };
-    match SpatialModel::load(path).and_then(|model| SpatialScene::new(context, 0, Some(model), options)) {
+    match SpatialModel::load(path)
+        .and_then(|model| SpatialScene::new(context, 0, Some(model), options))
+    {
         Ok(scene) => {
             rt.surfaces = scene.surfaces().map(str::to_owned).collect();
             rt.projectors = scene.projectors().map(str::to_owned).collect();
@@ -508,9 +512,17 @@ mod tests {
     #[test]
     fn patch_rows_pack_bars_whole_and_run_long_ones_on() {
         let bar = |n| ("LED".to_string(), n);
-        let at = |rows: Vec<FixtureRow>| rows.iter().map(|r| (r.universe, r.channel)).collect::<Vec<_>>();
+        let at = |rows: Vec<FixtureRow>| {
+            rows.iter()
+                .map(|r| (r.universe, r.channel))
+                .collect::<Vec<_>>()
+        };
         // Four 30-pixel RGBW bars (120 ch) fill universe 1; the fifth moves on.
-        let rgbw = at(patch_rows(&[bar(30), bar(30), bar(30), bar(30), bar(30)], (1, 1), 4));
+        let rgbw = at(patch_rows(
+            &[bar(30), bar(30), bar(30), bar(30), bar(30)],
+            (1, 1),
+            4,
+        ));
         assert_eq!(rgbw, [(1, 1), (1, 121), (1, 241), (1, 361), (2, 1)]);
         // An RGB bar that will not fit in what is left starts the next one.
         assert_eq!(at(patch_rows(&[bar(30)], (2, 500), 3)), [(3, 1)]);
