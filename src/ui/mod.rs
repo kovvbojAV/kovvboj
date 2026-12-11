@@ -8432,6 +8432,25 @@ mod egui_impl {
                             });
                             ui.end_row();
 
+                            if hl.output_type == crate::stage::OutputType::Recording {
+                                let label = ui.label("audio");
+                                let text = match state.audio_input.as_deref() {
+                                    Some(name) => format!("Record {name}"),
+                                    None => "Record the audio input".to_string(),
+                                };
+                                ui.add_enabled_ui(!hl.recording, |ui| {
+                                    dirty |= ui
+                                        .checkbox(&mut hl.record_audio, text)
+                                        .labelled_by(label.id)
+                                        .on_hover_text(
+                                            "The audio window's input, recorded into the same \
+                                             file. Set it before pressing REC.",
+                                        )
+                                        .changed();
+                                });
+                                ui.end_row();
+                            }
+
                             #[cfg(target_os = "linux")]
                             if hl.output_type == crate::stage::OutputType::V4l2 {
                                 ui.label("device");
