@@ -89,20 +89,62 @@ under `[patch.crates-io]`. To make an engine change:
 Never commit the local patch block uncommented. CI can't see
 `../rustjay-engine`.
 
-## Checks
+## The gates
 
-Before you open a PR, run the same checks as CI:
+`main` only takes a pull request whose required checks are green. Run
 
 ```sh
-cargo clippy --locked --all-targets -- -D warnings
-cargo clippy --locked --all-targets --features projection -- -D warnings
-cargo test --locked --features projection
+cargo xtask gates
 ```
 
-The kittest snapshot tests in `tests/ui_kittest.rs` render on Linux CI (lavapipe).
-Two of them, `stage_preview_disabled_snapshot` and
-`stage_edge_blend_preview_snapshot`, fail on macOS. That's expected, so trust
-the CI result.
+before you open one: it runs every check the required CI jobs run, for the OS
+you're on, and stops at the first failure. CI runs the same command (through
+rustjay-engine's shared `rust-gates.yml`, see `.github/workflows/ci.yml`), so if
+it passes here it passes there.
+
+| Gate | Command | What it proves |
+|---|---|---|
+| credits | `cargo xtask credits` | Every bundled shader has a row in `shaders/CREDITS.md` (and every row is a bundled shader); bundled fonts and icons sit beside their licence. |
+| file-size | `cargo xtask file-size` | No Rust file over 1500 lines. The files over it today are listed with their size in `xtask/src/main.rs`: they may not grow, and a row goes once its file is under. Split by concern; never raise a row. |
+| fmt | `cargo fmt --all -- --check` | rustfmt-clean. |
+| clippy | `cargo clippy --locked --workspace --all-targets -- -D warnings` | No warnings with default features, on this OS's code paths. |
+| clippy (projection, ndi), clippy (spatial) | `--features projection,ndi` / `--features spatial` | The Stage, NDI and 3D builds. |
+| test | `cargo test --locked --features spatial --lib --bins --test film_look` | The tests. |
+| test (ui snapshots, Linux) | `cargo test --locked --features projection --test ui_kittest -- --test-threads=1` | The kittest UI snapshots, which are Linux (lavapipe) renders, so on macOS two of them fail by design. |
+
+CI also runs:
+
+- **Licences** (required): `cargo deny check licenses` against `deny.toml`, every
+  feature on. A new licence is a decision: add it there with the reason.
+- **Advisories** (required): `cargo audit`, only when a pull request changes
+  `Cargo.lock`. The weekly `advisories.yml` reports new advisories as an issue.
+- **macOS** (reported, not required): the gates on macOS.
+- **Release dry run** (reported): the full `--all-features` release build and
+  packaging, on pull requests that touch `Cargo.lock`, `build.rs`,
+  `.cargo/config.toml`, `release.yml` or `packaging/`, and weekly.
+
+A gate that wasn't run isn't a gate: if one can't run on your machine, say so in
+the pull request. Don't weaken or remove a gate to make a change pass; fix the
+cause.
+
+### Fixing a bug
+
+A fix brings a regression test that fails without it. If there's no seam to test
+it at, say why in the pull request and open an issue for the seam. The pull
+request carries a short escape note: what escaped, why the tests missed it, and
+which gate now covers it (the template asks).
+
+### Review
+
+Pull requests that touch unsafe or FFI code, GPU interop (Bevy, wgpu-hal,
+captured textures), network outputs (DMX, NDI, Syphon, Spout), recording, or
+saved-file migrations get an adversarial review before merging: a second
+reviewer tries to break the change, posts the verdict on the pull request, and
+the findings are resolved first.
+
+The formatting sweep is listed in `.git-blame-ignore-revs`; run
+`git config blame.ignoreRevsFile .git-blame-ignore-revs` once so local `git
+blame` skips it.
 
 ## Map of the code
 

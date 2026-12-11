@@ -1,0 +1,16 @@
+name: Advisories
+
+# A new RustSec advisory against Cargo.lock opens (or comments on) an issue.
+# Pull requests are only held to `cargo audit` when they change Cargo.lock.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  audit:
+    uses: BlueJayLouche/rustjay-engine/.github/workflows/rust-advisories.yml@9ee48f59d2d0c37e884ff61829bf55e2e49325a1
