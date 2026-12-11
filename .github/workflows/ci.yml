@@ -20,3 +20,36 @@ jobs:
       # alsa (cpal) and the v4l/udev webcam path (nokhwa); mesa-vulkan-drivers
       # gives wgpu a software (lavapipe) adapter for the kittest snapshots.
       apt-packages: libasound2-dev libudev-dev pkg-config clang ninja-build mesa-vulkan-drivers libvulkan1
+
+  # The maintainer harness's deterministic checks: the real app on the fixture
+  # set in tests/maintainer/set, driven over its API (the Art-Net patch,
+  # screenshots, a recording that decodes). Reported, not required, until it
+  # has proven stable; frame drops are machine speed and only fail locally.
+  maintainer:
+    name: Maintainer checks (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      # The build's packages, plus a display (Xvfb) and what winit loads for
+      # it, lavapipe for wgpu, and ffmpeg, which REC runs.
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config clang ninja-build \
+            mesa-vulkan-drivers libvulkan1 xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 \
+            libxi6 libx11-xcb1 ffmpeg
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo xtask maintainer --ci
+      - name: Upload screenshots and the app log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maintainer
+          path: |
+            target/maintainer/
+            /tmp/kovvboj-maintainer-*/app.log
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,265 @@
+{
+  "version": 2,
+  "mixer_state": {
+    "version": 2,
+    "crossfader": 0.5,
+    "channels": [
+      {
+        "uuid": "SolidB",
+        "opacity": 1.0,
+        "blend_mode": "Normal",
+        "solo": false,
+        "mute": false
+      }
+    ],
+    "modulation": {
+      "sources": [],
+      "assignments": {}
+    }
+  },
+  "sequencer": {
+    "steps": [],
+    "index": 0,
+    "playing": false,
+    "looping": true,
+    "has_run": false
+  },
+  "topology": {
+    "version": 1,
+    "layers": [
+      {
+        "uuid": "SolidB",
+        "name": "Solid",
+        "source": {
+          "id": "solid_b",
+          "name": "Solid",
+          "kind": "SolidColor",
+          "path": null,
+          "device_index": 0,
+          "text": null
+        },
+        "opacity": 1.0,
+        "blend_mode": "Normal",
+        "solo": false,
+        "mute": false,
+        "fx": []
+      }
+    ],
+    "master_fx": [],
+    "transition": "shaders/transition_dissolve.fs",
+    "groups": [
+      {
+        "uuid": "deck_a",
+        "name": "Deck A",
+        "members": [],
+        "parent": null,
+        "opacity": 1.0,
+        "blend_mode": "Normal",
+        "solo": false,
+        "mute": false,
+        "collapsed": false,
+        "fx": []
+      },
+      {
+        "uuid": "deck_b",
+        "name": "Deck B",
+        "members": [
+          "SolidB"
+        ],
+        "parent": null,
+        "opacity": 1.0,
+        "blend_mode": "Normal",
+        "solo": false,
+        "mute": false,
+        "collapsed": false,
+        "fx": []
+      }
+    ]
+  },
+  "modulation": {
+    "sources": [
+      {
+        "uuid": "lfo_0",
+        "source": {
+          "LFO": {
+            "waveform": "Sine",
+            "frequency": 1.0,
+            "phase": 0.0,
+            "amplitude": 0.5,
+            "bipolar": true,
+            "tempo_sync": true,
+            "division": 2,
+            "phase_offset_degrees": 0.0,
+            "enabled": false
+          }
+        }
+      },
+      {
+        "uuid": "lfo_1",
+        "source": {
+          "LFO": {
+            "waveform": "Sine",
+            "frequency": 1.0,
+            "phase": 0.0,
+            "amplitude": 0.5,
+            "bipolar": true,
+            "tempo_sync": true,
+            "division": 2,
+            "phase_offset_degrees": 0.0,
+            "enabled": false
+          }
+        }
+      },
+      {
+        "uuid": "lfo_2",
+        "source": {
+          "LFO": {
+            "waveform": "Sine",
+            "frequency": 1.0,
+            "phase": 0.0,
+            "amplitude": 0.5,
+            "bipolar": true,
+            "tempo_sync": true,
+            "division": 2,
+            "phase_offset_degrees": 0.0,
+            "enabled": false
+          }
+        }
+      },
+      {
+        "uuid": "lfo_3",
+        "source": {
+          "LFO": {
+            "waveform": "Sine",
+            "frequency": 1.0,
+            "phase": 0.0,
+            "amplitude": 0.5,
+            "bipolar": true,
+            "tempo_sync": true,
+            "division": 2,
+            "phase_offset_degrees": 0.0,
+            "enabled": false
+          }
+        }
+      },
+      {
+        "uuid": "lfo_4",
+        "source": {
+          "LFO": {
+            "waveform": "Sine",
+            "frequency": 1.0,
+            "phase": 0.0,
+            "amplitude": 0.5,
+            "bipolar": true,
+            "tempo_sync": true,
+            "division": 2,
+            "phase_offset_degrees": 0.0,
+            "enabled": false
+          }
+        }
+      },
+      {
+        "uuid": "lfo_5",
+        "source": {
+          "LFO": {
+            "waveform": "Sine",
+            "frequency": 1.0,
+            "phase": 0.0,
+            "amplitude": 0.5,
+            "bipolar": true,
+            "tempo_sync": true,
+            "division": 2,
+            "phase_offset_degrees": 0.0,
+            "enabled": false
+          }
+        }
+      },
+      {
+        "uuid": "lfo_6",
+        "source": {
+          "LFO": {
+            "waveform": "Sine",
+            "frequency": 1.0,
+            "phase": 0.0,
+            "amplitude": 0.5,
+            "bipolar": true,
+            "tempo_sync": true,
+            "division": 2,
+            "phase_offset_degrees": 0.0,
+            "enabled": false
+          }
+        }
+      },
+      {
+        "uuid": "lfo_7",
+        "source": {
+          "LFO": {
+            "waveform": "Sine",
+            "frequency": 1.0,
+            "phase": 0.0,
+            "amplitude": 0.5,
+            "bipolar": true,
+            "tempo_sync": true,
+            "division": 2,
+            "phase_offset_degrees": 0.0,
+            "enabled": false
+          }
+        }
+      }
+    ],
+    "assignments": {}
+  },
+  "params": {
+    "ch_SolidB_input_select": 0.0,
+    "grp_deck_b_blend": 0.0,
+    "take_seconds": 1.0,
+    "grp_deck_a_opacity": 1.0,
+    "ch_SolidB_blend": 0.0,
+    "transition_time_reset": 0.0,
+    "transition_time_div": 4.0,
+    "master_dim": 1.0,
+    "transition_time_speed": 1.0,
+    "ch_SolidB_key_threshold": 0.3,
+    "ch_SolidB_key_smoothness": 0.1,
+    "ch_SolidB_key_mode": 0.0,
+    "transition_time_sync": 0.0,
+    "ch_SolidB_key_r": 0.0,
+    "grp_deck_a_blend": 0.0,
+    "ch_SolidB_key_luma_invert": 0.0,
+    "ch_SolidB_opacity": 1.0,
+    "crossfader": 0.5,
+    "ch_SolidB_key_g": 1.0,
+    "ch_SolidB_key_b": 0.0,
+    "transition_progress": 0.5,
+    "grp_deck_b_opacity": 1.0
+  },
+  "audio_routing": {
+    "matrix": {
+      "routes": [
+        {
+          "id": 0,
+          "band": "Bass",
+          "target": "Brightness",
+          "amount": 0.5,
+          "attack": 0.1,
+          "release": 0.3,
+          "enabled": true
+        },
+        {
+          "id": 1,
+          "band": "High",
+          "target": "Saturation",
+          "amount": 0.5,
+          "attack": 0.1,
+          "release": 0.3,
+          "enabled": true
+        }
+      ],
+      "next_id": 2
+    },
+    "enabled": false,
+    "base_hue": 0.0,
+    "base_saturation": 1.0,
+    "base_brightness": 1.0
+  }
+}

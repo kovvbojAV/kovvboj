@@ -2,6 +2,8 @@
 //! check the required CI jobs run, for the current OS; CI calls it too, so a
 //! local run and CI agree by construction. See CONTRIBUTING.md.
 
+mod maintainer;
+
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -14,9 +16,13 @@ fn main() -> ExitCode {
         Some("gates") => gates(&root),
         Some("credits") => credits(&root),
         Some("file-size") => file_size(&root),
-        _ => Err("usage: cargo xtask <gates | credits | file-size>\n\
-                  gates runs everything CI requires, for this OS"
-            .into()),
+        Some("maintainer") => maintainer::run(&root, std::env::args().any(|a| a == "--ci")),
+        _ => Err(
+            "usage: cargo xtask <gates | credits | file-size | maintainer [--ci]>\n\
+                  gates runs everything CI requires, for this OS; maintainer drives the\n\
+                  real app (see CONTRIBUTING.md)"
+                .into(),
+        ),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -48,6 +54,16 @@ fn gate_list() -> Vec<(&'static str, Vec<&'static str>)> {
         ),
         // The 3D layer (embedded Bevy): releases build it.
         ("clippy (spatial)", clippy(&["--features", "spatial"])),
+        // The maintainer harness's build: no camera, with the API. A no-webcam
+        // build once failed to compile with nobody noticing.
+        (
+            "clippy (no webcam, api)",
+            clippy(&[
+                "--no-default-features",
+                "--features",
+                "mixer,egui,led,projection,api",
+            ]),
+        ),
         (
             "test",
             vec![
@@ -94,17 +110,8 @@ fn gates(root: &Path) -> Result<(), String> {
     }
     for (name, args) in gate_list() {
         println!("\n== {name}: cargo {}", args.join(" "));
-        let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-            .args(&args)
-            .current_dir(root)
-            .status()
-            .map_err(|e| format!("could not run cargo: {e}"))?;
-        if !status.success() {
-            return Err(format!(
-                "gate `{name}` failed (passed: {})",
-                passed.join(", ")
-            ));
-        }
+        cargo(root, &args)
+            .map_err(|e| format!("gate `{name}` failed: {e} (passed: {})", passed.join(", ")))?;
         passed.push(name);
     }
     println!(
@@ -210,6 +217,20 @@ fn file_size(root: &Path) -> Result<(), String> {
         }
     }
     finish("file-size", files.len(), problems)
+}
+
+/// Runs cargo in the checkout; Err if it fails.
+fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {
+    let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(args)
+        .current_dir(root)
+        .status()
+        .map_err(|e| format!("could not run cargo: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("cargo {} failed", args.first().unwrap_or(&"")))
+    }
 }
 
 fn finish(gate: &str, checked: usize, problems: Vec<String>) -> Result<(), String> {

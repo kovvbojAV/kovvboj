@@ -1,0 +1,259 @@
+{
+  "surfaces": [
+    {
+      "name": "Main",
+      "uuid": "main",
+      "vertices": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          1.0,
+          0.0
+        ],
+        [
+          1.0,
+          1.0
+        ],
+        [
+          0.0,
+          1.0
+        ]
+      ],
+      "is_circular": false,
+      "radius": 0.0,
+      "source": "Master",
+      "content_mapping": "Mapped",
+      "extra_contours": [],
+      "uv_crop_rect": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "warp": {
+        "type": "CornerPin",
+        "corners": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            0.0,
+            1.0
+          ]
+        ]
+      }
+    }
+  ],
+  "canvas_size": [
+    1920,
+    1080
+  ],
+  "projectors": [
+    {
+      "name": "Projector",
+      "enabled": true,
+      "width": 1920,
+      "height": 1080,
+      "fullscreen_monitor": null,
+      "surfaces": [
+        0
+      ],
+      "rotation": "Deg0",
+      "output_type": "Display",
+      "v4l2_device": "",
+      "use_global_warp": true,
+      "use_global_dome": true,
+      "use_global_edge_blend": true,
+      "warp_mode": null,
+      "dome_enabled": null,
+      "edge_blend_config": null
+    }
+  ],
+  "headless_outputs": [],
+  "lighting_outputs": [
+    {
+      "name": "Art-Net",
+      "enabled": true,
+      "output_type": "ArtNet",
+      "transport": {
+        "priority": 100,
+        "fps": 30.0,
+        "dest_ip": "127.0.0.1"
+      },
+      "gamma": 1.0,
+      "segments": [
+        {
+          "name": "Segment",
+          "enabled": true,
+          "source_surface": null,
+          "region": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ],
+          "grid": [
+            4,
+            1
+          ],
+          "scan": {
+            "start_corner": "TopLeft",
+            "serpentine": false,
+            "primary": "Horizontal"
+          },
+          "sample_mode": "Point",
+          "profile": "rgb",
+          "footprint": 3,
+          "start_universe": 1,
+          "start_channel": 10,
+          "color": {
+            "brightness": 1.0,
+            "gain": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "master_dimmer": 1.0,
+            "white": {
+              "MinSubtract": {
+                "amount": 1.0
+              }
+            },
+            "derive_amber_uv": false
+          }
+        }
+      ],
+      "segment": null,
+      "spatial": null,
+      "led_map": false
+    }
+  ],
+  "led_surface": null,
+  "laser_placement": null,
+  "laser_field": [
+    [
+      -1.0,
+      -1.0
+    ],
+    [
+      1.0,
+      -1.0
+    ],
+    [
+      1.0,
+      1.0
+    ],
+    [
+      -1.0,
+      1.0
+    ]
+  ],
+  "fixture_profiles": [
+    {
+      "id": "rgb",
+      "name": "RGB",
+      "channels": [
+        "Red",
+        "Green",
+        "Blue"
+      ]
+    },
+    {
+      "id": "grb",
+      "name": "GRB",
+      "channels": [
+        "Green",
+        "Red",
+        "Blue"
+      ]
+    },
+    {
+      "id": "bgr",
+      "name": "BGR",
+      "channels": [
+        "Blue",
+        "Green",
+        "Red"
+      ]
+    },
+    {
+      "id": "rgbw",
+      "name": "RGBW",
+      "channels": [
+        "Red",
+        "Green",
+        "Blue",
+        "White"
+      ]
+    },
+    {
+      "id": "rgb_dimmer",
+      "name": "RGB + Dimmer",
+      "channels": [
+        "Red",
+        "Green",
+        "Blue",
+        "Dimmer"
+      ]
+    },
+    {
+      "id": "dim_rgb",
+      "name": "Dimmer + RGB",
+      "channels": [
+        "Dimmer",
+        "Red",
+        "Green",
+        "Blue"
+      ]
+    },
+    {
+      "id": "dimmer",
+      "name": "Dimmer",
+      "channels": [
+        "Dimmer"
+      ]
+    },
+    {
+      "id": "moving_head_16bit",
+      "name": "Moving Head 16-bit (P/T/D/RGB/St)",
+      "channels": [
+        "Pan",
+        "PanFine",
+        "Tilt",
+        "TiltFine",
+        "Dimmer",
+        "Red",
+        "Green",
+        "Blue",
+        "Strobe"
+      ]
+    }
+  ],
+  "spatial": {
+    "model_path": "",
+    "source": "Master",
+    "camera": {
+      "yaw": 0.6202495,
+      "pitch": 0.43524992,
+      "distance": 9.486833,
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "probe_preview": true,
+    "projectors": {}
+  }
+}

@@ -51,6 +51,43 @@ pub enum AppCommand {
         config: ArtNetConfig,
     },
     SaveShow,
+    /// Start or stop recording the main output, as the top-bar REC does.
+    Record {
+        on: bool,
+    },
+    /// Start or stop recording one headless output (its index in OUTPUT); it
+    /// has to be a Recording output.
+    #[cfg(feature = "projection")]
+    RecordHeadless {
+        output: usize,
+        on: bool,
+    },
+    /// Show MIX, STAGE or OUTPUT.
+    ShowView {
+        view: View,
+    },
+    /// Save a PNG of the control window as `screenshots/<name>.png` in the set.
+    Screenshot {
+        /// 1–64 letters, digits, `-` or `_`.
+        name: String,
+    },
+}
+
+/// The workflows the centre column can show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    Mix,
+    Stage,
+    Output,
+}
+
+/// UI actions asked for over the API, which the shell does on its next frame.
+#[derive(Debug, Default)]
+pub struct RemoteUi {
+    pub record: Option<bool>,
+    pub view: Option<View>,
+    pub screenshot: Option<String>,
 }
 
 /// Complete single-segment Art-Net configuration supplied by MCP.

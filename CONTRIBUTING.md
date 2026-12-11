@@ -108,7 +108,7 @@ it passes here it passes there.
 | file-size | `cargo xtask file-size` | No Rust file over 1500 lines. The files over it today are listed with their size in `xtask/src/main.rs`: they may not grow, and a row goes once its file is under. Split by concern; never raise a row. |
 | fmt | `cargo fmt --all -- --check` | rustfmt-clean. |
 | clippy | `cargo clippy --locked --workspace --all-targets -- -D warnings` | No warnings with default features, on this OS's code paths. |
-| clippy (projection, ndi), clippy (spatial) | `--features projection,ndi` / `--features spatial` | The Stage, NDI and 3D builds. |
+| clippy (projection, ndi), clippy (spatial), clippy (no webcam, api) | `--features projection,ndi` / `--features spatial` / `--no-default-features --features mixer,egui,led,projection,api` | The Stage, NDI and 3D builds, and the maintainer harness's build. |
 | test | `cargo test --locked --features spatial --lib --bins --test film_look` | The tests. |
 | test (ui snapshots, Linux) | `cargo test --locked --features projection --test ui_kittest -- --test-threads=1` | The kittest UI snapshots, which are Linux (lavapipe) renders, so on macOS two of them fail by design. |
 
@@ -145,6 +145,42 @@ the findings are resolved first.
 The formatting sweep is listed in `.git-blame-ignore-revs`; run
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` once so local `git
 blame` skips it.
+
+## Maintainer checks
+
+Some things only show in the running app. `cargo xtask maintainer` builds
+KOVVBOJ (release, without the camera, with the REST API), launches it on the
+fixture set in `tests/maintainer/set/`, and drives it over the API:
+
+| Check | Passes when |
+|---|---|
+| Art-Net | The fixture's patch (4 RGB fixtures to 127.0.0.1, universe 1, channels 10–21) carries light, and no other channel or universe does. |
+| Screenshots | MIX, STAGE and OUTPUT each save a valid PNG. They're kept in `target/maintainer/` for the guide. |
+| REC | A 5 s recording decodes to the whole take, with no dropped frames. |
+
+The app runs with `HOME` set to a temp folder, so it never touches your sets or
+settings. A failure keeps the app log and the set and prints where they are.
+Close any app that listens for Art-Net on port 6454 first.
+
+Run it on a Mac before each release. CI runs `cargo xtask maintainer --ci` on
+Linux (Xvfb and lavapipe, a debug build), which skips the frame-drop rule:
+that depends on the machine.
+
+The hardware checks need a person:
+
+- **Art-Net node**: `KOVVBOJ_ARTNET_NODE=<node ip> cargo xtask maintainer`
+  sends the patch to a real node and asks whether fixtures 1–4 lit the same
+  magenta.
+- **Camera, projector, audio interface**: not scripted yet. Check by hand
+  before a release: a webcam layer shows the camera; a projector output opens
+  full screen on the second display; a headless Recording output with *Record
+  audio* on records a file with an audio track from the input open in the
+  Audio window.
+
+The API commands the harness uses (`record`, `record_headless`, `show_view`,
+`screenshot`) are ordinary remote control, also handy from a phone or a
+Stream Deck. Launch with `--web` to start the web server at launch, plus
+`--bind 127.0.0.1`, `--web-port <port>` and `--web-token <token>`.
 
 ## Map of the code
 
