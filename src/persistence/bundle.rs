@@ -270,8 +270,11 @@ mod tests {
         let scene = std::fs::read_to_string(imported.join("scene.json")).unwrap();
         let packed = imported.join(ASSETS).join("clip.mov");
         assert!(packed.is_file(), "asset not unpacked: {}", packed.display());
-        assert!(
-            scene.contains(&*packed.to_string_lossy()),
+        // Parsed, not searched: JSON escapes a Windows path's backslashes.
+        let json: serde_json::Value = serde_json::from_str(&scene).unwrap();
+        assert_eq!(
+            json["topology"]["layers"][0]["source"]["path"].as_str(),
+            Some(&*packed.to_string_lossy()),
             "scene still points elsewhere: {scene}"
         );
 
