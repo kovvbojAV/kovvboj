@@ -53,7 +53,8 @@ pub fn export(workspace: &Path, out: &Path) -> anyhow::Result<()> {
                 return None;
             }
         }
-        let rel = Path::new(ASSETS).join(name);
+        // `/` on every platform: the bundle may be imported on another OS.
+        let rel = PathBuf::from(format!("{ASSETS}/{}", name.to_string_lossy()));
         packed.insert(src, rel.clone());
         Some(rel)
     })?;
@@ -91,10 +92,13 @@ pub fn import(archive: &Path) -> anyhow::Result<PathBuf> {
     ])?;
 
     // Point the packed paths at the copies that just landed. Absolute, so they
-    // survive the app being launched from anywhere.
-    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    // survive the app being launched from anywhere; not canonical, which on
+    // Windows means a `\\?\` path that not every tool takes.
+    let dir = std::path::absolute(&dir).unwrap_or(dir);
     let assets = dir.join(ASSETS);
     rewrite_paths(&dir, &mut |path| {
+        // Bundles exported on Windows before paths were `/`-separated.
+        let path = PathBuf::from(path.to_string_lossy().replace('\\', "/"));
         let name = path.strip_prefix(ASSETS).ok()?;
         Some(assets.join(name))
     })?;
@@ -223,7 +227,10 @@ mod tests {
         )
         .unwrap();
 
-        rewrite_paths(&dir, &mut |p| Some(Path::new(ASSETS).join(p))).unwrap();
+        rewrite_paths(&dir, &mut |p| {
+            Some(PathBuf::from(format!("{ASSETS}/{}", p.display())))
+        })
+        .unwrap();
 
         let scene = std::fs::read_to_string(dir.join("scene.json")).unwrap();
         assert!(scene.contains("assets/clip.mov"), "{scene}");
