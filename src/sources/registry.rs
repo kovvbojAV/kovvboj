@@ -265,6 +265,12 @@ impl Registry {
 
     /// Re-scan live devices (cameras, NDI, Syphon) without touching shaders/images/videos.
     pub fn refresh_builtins(&mut self) {
+        // Only camera, NDI and Syphon add to it: a Linux build without
+        // `webcam` or `ndi` never does.
+        #[cfg_attr(
+            not(any(feature = "webcam", feature = "ndi", target_os = "macos")),
+            allow(unused_mut)
+        )]
         let mut builtins = vec![
             SourceEntry {
                 id: "solid_color".to_string(),
