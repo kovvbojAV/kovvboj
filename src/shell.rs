@@ -19,6 +19,8 @@ use rustjay_gui::egui_theme::{Palette, set_palette};
 use rustjay_gui::egui_widgets::{PillState, status_pill};
 use std::sync::{Arc, Mutex};
 
+mod remote;
+
 /// Which full-screen workflow the centre column shows.
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Mode {
@@ -471,6 +473,8 @@ impl AnyEguiShell for KovvbojShell {
 
         let engine = host.engine().clone();
 
+        #[cfg(feature = "api")]
+        self.remote_ui(ui.ctx(), app_state, &engine);
         self.menu_and_status_row(ui, app_state, &engine);
         self.remember_window_state();
         self.view_windows(ui, app_state, host, &engine);
@@ -699,8 +703,9 @@ impl AnyEguiShell for KovvbojShell {
         });
 
         // A running calibration owns the universes it flashes: tell the
-        // lighting outputs, which leave them to it.
-        #[cfg(feature = "projection")]
+        // lighting outputs, which leave them to it. (Calibration lives in the
+        // LED-map tab, which needs `webcam`.)
+        #[cfg(all(feature = "projection", feature = "webcam"))]
         if let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>() {
             state.calibrating_universes = self.ledmap.universes();
         }
@@ -1222,33 +1227,7 @@ impl KovvbojShell {
                                 "Start recording"
                             });
                         if rec.clicked() {
-                            if recording {
-                                // Stop everything the button is lit for, not
-                                // just the main output.
-                                if master_recording && let Ok(mut e) = engine.lock() {
-                                    e.output_command = rustjay_core::OutputCommand::StopRecording;
-                                }
-                                #[cfg(feature = "projection")]
-                                if let Some(s) = app_state.downcast_mut::<crate::KovvbojAppState>()
-                                {
-                                    for p in &mut s.stage.projectors {
-                                        p.recording = false;
-                                    }
-                                    for h in &mut s.stage.headless_outputs {
-                                        h.recording = false;
-                                    }
-                                }
-                            } else if let Some(s) =
-                                app_state.downcast_ref::<crate::KovvbojAppState>()
-                                && let Ok(mut e) = engine.lock()
-                            {
-                                let (path, codec) = s.workspace.next_recording("kovvboj");
-                                e.output_command = rustjay_core::OutputCommand::StartRecording {
-                                    path: path.to_string_lossy().into_owned(),
-                                    codec,
-                                    audio_device: None,
-                                };
-                            }
+                            remote::set_recording(!recording, master_recording, app_state, engine);
                         }
                         status_pill(
                             ui,

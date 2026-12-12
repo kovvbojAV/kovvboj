@@ -516,6 +516,10 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(all(feature = "mixer", feature = "api"))]
     pub pending_api_save: bool,
+    /// REC, view and screenshot requests from the API, for the shell.
+    #[serde(skip)]
+    #[cfg(feature = "api")]
+    pub remote: crate::api_state::RemoteUi,
     /// Handle to the engine's unified modulation engine, captured on the first
     /// `prepare()`. Lets the save paths (Cmd+S, preset export) snapshot modulation
     /// into the scene even though they don't otherwise have `&EngineState`.
@@ -1257,6 +1261,8 @@ impl Default for KovvbojAppState {
             params_dirty_request: false,
             #[cfg(all(feature = "mixer", feature = "api"))]
             pending_api_save: false,
+            #[cfg(feature = "api")]
+            remote: Default::default(),
             #[cfg(feature = "sysmon")]
             sys: sysinfo::System::new_all().ok(),
             #[cfg(feature = "sysmon")]
@@ -3106,25 +3112,7 @@ impl EffectPlugin for KovvbojRootPlugin {
         #[cfg(feature = "mixer")]
         {
             #[cfg(feature = "api")]
-            {
-                let commands = engine
-                    .app_command_queue
-                    .lock()
-                    .map(|mut queue| std::mem::take(&mut *queue))
-                    .unwrap_or_default();
-                for value in commands {
-                    let result = serde_json::from_value::<crate::api_state::AppCommand>(value)
-                        .map_err(|error| error.to_string())
-                        .and_then(|command| app_commands::apply(state, command));
-                    if let Err(error) = result {
-                        engine.notify(
-                            format!("Remote show command failed: {error}"),
-                            rustjay_core::NotificationLevel::Error,
-                            std::time::Duration::from_secs(6),
-                        );
-                    }
-                }
-            }
+            app_commands::drain(state, engine);
 
             // Undo / redo land here: replay the recorded graph, then let the
             // usual params_dirty pass re-register everything under the restored
