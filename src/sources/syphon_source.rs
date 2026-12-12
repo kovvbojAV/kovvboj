@@ -10,6 +10,8 @@ pub struct SyphonSource {
     receiver: rustjay_io::SyphonInputReceiver,
     server_name: String,
     server_uuid: String,
+    /// Connected and still connected: false until the first connect, and
+    /// again once the publisher quits or restarts, which retries by name.
     initialized: bool,
     /// When to try connecting again. Retrying every frame costs ~4% of a core
     /// and floods the log at 60 lines a second while the publisher is down.
@@ -45,6 +47,16 @@ impl SyphonSource {
 
 impl EffectInstance for SyphonSource {
     fn prepare(&mut self, _engine: &EngineState, device: &wgpu::Device, queue: &wgpu::Queue) {
+        // The publisher quit or restarted: reconnect. `connect_by_uuid` falls
+        // back to the name, as a restarted publisher has a new UUID.
+        if self.initialized && !self.receiver.is_connected() {
+            log::warn!(
+                "[SyphonSource] '{}' went away — reconnecting",
+                self.server_name
+            );
+            self.initialized = false;
+            self.next_attempt = std::time::Instant::now() + RETRY_INTERVAL;
+        }
         if !self.initialized && std::time::Instant::now() >= self.next_attempt {
             match self
                 .receiver
@@ -70,10 +82,7 @@ impl EffectInstance for SyphonSource {
         target: RenderTarget<'_>,
         _engine: &EngineState,
     ) {
-        if !self.initialized {
-            return;
-        }
-
+        // Not gated on `initialized`: while reconnecting, the last frame stays up.
         if let Some(tex) = self.receiver.output_texture() {
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
             // Opaque: a Syphon publisher that writes only RGB leaves alpha at
