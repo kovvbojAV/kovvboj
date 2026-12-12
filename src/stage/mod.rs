@@ -450,14 +450,12 @@ pub enum SpatialSource {
     Layer(String),
     /// What a STAGE surface shows, by uuid: its source, cropped to it.
     Surface(String),
-    /// The virtual projectors' light: each STAGE projector throws what it
-    /// shows from where the model's `PROJECTOR_<name>` puts it, or else from
-    /// a stand-in spot in front of the origin.
+    /// The virtual projectors' light: each STAGE projector throws its picture
+    /// from the model's `PROJECTOR_<name>`, or a stand-in spot if it has none.
     Projectors,
 }
 
-/// How a virtual projector is nudged from where the model (or its stand-in
-/// spot) puts it: moved in
+/// How a virtual projector is nudged from where it starts: moved in
 /// metres, turned in degrees about its own up (yaw) and right (pitch) axes,
 /// and its vertical field of view widened in degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
