@@ -336,7 +336,7 @@ impl KovvbojMcp {
 
 #[tool_handler(
     name = "kovvboj",
-    version = "0.3.0",
+    version = "0.3.1",
     instructions = "Build and control KOVVBOJ shows. Inspect before editing, use library ids when names are ambiguous, and save_show when the setup is ready. Structural commands are applied on the next render frame."
 )]
 impl ServerHandler for KovvbojMcp {}

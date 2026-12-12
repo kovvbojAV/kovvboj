@@ -6314,7 +6314,7 @@ mod egui_impl {
             ui.label(egui::RichText::new(format!("Colour · sent by {}", output.name)).strong());
             dirty |= color_editor(ui, &mut patch.color, egui::IdSalt::new("rig_color"));
         }
-        // Each virtual projector's nudge from where the model put it.
+        // Each virtual projector's nudge from where it starts.
         for name in &state.spatial.projectors {
             ui.separator();
             let nudge = state
