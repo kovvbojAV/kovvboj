@@ -79,6 +79,9 @@ pub struct SpatialRuntime {
     scene: Option<Mutex<SpatialScene>>,
     /// The model path the scene was built from: a different one rebuilds it.
     loaded: String,
+    /// The STAGE projectors it was built for: adding or renaming one rebuilds
+    /// it, as a projector the model doesn't place gets a stand-in at build.
+    loaded_projectors: Vec<String>,
     /// What the scene was last told, so it is told again only on a change.
     camera: Option<OrbitCamera>,
     preview: Option<bool>,
@@ -94,7 +97,8 @@ pub struct SpatialRuntime {
     pub fixtures: Vec<FixtureRow>,
     /// The loaded model's surfaces, by name, in file order.
     pub surfaces: Vec<String>,
-    /// The loaded model's virtual projectors, by name, in file order.
+    /// The virtual projectors, by name: the model's, then a stand-in for each
+    /// STAGE projector it doesn't place.
     pub projectors: Vec<String>,
     /// What each virtual projector throws: the newest frame of the STAGE
     /// projector of its name, or `None` while there is none.
@@ -224,8 +228,9 @@ pub fn prepare(
     show_time_seconds: f64,
 ) {
     let config = &stage.spatial;
-    if config.model_path != rt.loaded {
-        load(rt, &config.model_path);
+    let projectors: Vec<String> = stage.projectors.iter().map(|p| p.name.clone()).collect();
+    if config.model_path != rt.loaded || projectors != rt.loaded_projectors {
+        load(rt, &config.model_path, projectors);
     }
     let Some(scene) = rt.scene.as_mut() else {
         return;
@@ -269,8 +274,9 @@ pub fn prepare(
     scene.update(device, queue, show_time_seconds);
 }
 
-fn load(rt: &mut SpatialRuntime, path: &str) {
+fn load(rt: &mut SpatialRuntime, path: &str, projectors: Vec<String>) {
     rt.loaded = path.to_string();
+    rt.loaded_projectors = projectors.clone();
     rt.scene = None;
     rt.fixtures.clear();
     rt.surfaces.clear();
@@ -300,6 +306,7 @@ fn load(rt: &mut SpatialRuntime, path: &str) {
         },
         probe_preview: true,
         size: VIEW,
+        projectors,
     };
     match SpatialModel::load(path)
         .and_then(|model| SpatialScene::new(context, 0, Some(model), options))
