@@ -131,21 +131,24 @@ Blender and export. KOVVBOJ reads it; it doesn't edit it.
 - **Surfaces** are meshes named `SURFACE_<name>`, UV-unwrapped. Each shows
   the STAGE surface called `<name>`: its source, cropped to it.
 - **Virtual projectors** are perspective cameras named `PROJECTOR_<name>`.
-  Each throws what the STAGE projector called `<name>` shows onto the model,
-  from the camera's position and lens: a previs of the real projector. A
-  STAGE projector the model doesn't name gets one anyway, 6 m in front of
-  the middle of the scene and aimed at it, for you to move into place. It
-  lights the faces turned towards it, but doesn't yet stop at objects, so it
+  They place the STAGE projector called `<name>` when you choose it as the
+  **Source** (below): it throws what that projector shows onto the model,
+  from the camera's position and lens, a previs of the real projector. A
+  projector the model doesn't name starts 6 m in front of the middle of the
+  scene, aimed at it, for you to move into place. It lights the faces turned
+  towards it, but doesn't yet stop at objects, so it
   also lands on what's behind them. A `SURFACE_` mesh already shows its
   picture, so it takes no projector light; give a screen a plain name to see
   a projector land on it.
 - Anything else in the model is scenery.
 
 Load the file under **Rig** in **STAGE → 3D**. The inspector's **Source**
-picks what the bars sample: the master, a deck, a layer, or a surface. The
-picture is projected through the rig, so each pixel takes the colour where
-it sits. With projectors in OUTPUT, **Projectors** is a source too: each pixel takes the light that lands on it, added up where beams
-overlap, and stays dark outside every beam.
+picks what the bars sample: the master, a deck, a layer, a surface, or a
+projector. A picture is projected through the rig, so each pixel takes the
+colour where it sits. A projector (or **All projectors**, with more than one
+in OUTPUT) is the only kind that appears in the scene: it throws its light
+there, and each pixel takes the light that lands on it, added up where beams
+overlap, dark outside every beam.
 
 To match a projector to the real one, open **Projector <name>** in the
 inspector and nudge it: **move** x, y and z (metres), **yaw** and **pitch**
