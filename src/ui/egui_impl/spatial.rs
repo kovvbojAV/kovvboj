@@ -180,7 +180,8 @@ pub(super) fn draw_spatial_inspector(ui: &mut egui::Ui, state: &mut KovvbojAppSt
         .iter()
         .map(|p| p.name.clone())
         .collect();
-    let name = |source: &SpatialSource| match source {
+    // A choice is a source plus, for one projector, its name.
+    let name = |(source, one): &(SpatialSource, Option<String>)| match source {
         SpatialSource::Master => "Master".to_string(),
         SpatialSource::Deck(0) => "Deck A".to_string(),
         SpatialSource::Deck(_) => "Deck B".to_string(),
@@ -194,16 +195,19 @@ pub(super) fn draw_spatial_inspector(ui: &mut egui::Ui, state: &mut KovvbojAppSt
             .find(|(id, _)| id == uuid)
             .map(|(_, n)| format!("Surface {n}"))
             .unwrap_or_else(|| "a surface that is gone".to_string()),
-        SpatialSource::Projectors => "All projectors".to_string(),
-        SpatialSource::Projector(n) if projectors.contains(n) => format!("Projector {n}"),
-        SpatialSource::Projector(n) => format!("Projector {n} (gone)"),
+        SpatialSource::Projectors => match one {
+            None => "All projectors".to_string(),
+            Some(n) if projectors.contains(n) => format!("Projector {n}"),
+            Some(n) => format!("Projector {n} (gone)"),
+        },
     };
     let config = &mut state.stage.spatial;
     let mut dirty = false;
     ui.horizontal(|ui| {
         let label = ui.label("Source");
+        let current = (config.source.clone(), config.projector.clone());
         egui::ComboBox::from_id_salt("spatial_source")
-            .selected_text(name(&config.source))
+            .selected_text(name(&current))
             .show_ui(ui, |ui| {
                 let choices = [
                     SpatialSource::Master,
@@ -223,12 +227,17 @@ pub(super) fn draw_spatial_inspector(ui: &mut egui::Ui, state: &mut KovvbojAppSt
                 )
                 // OUTPUT's projectors, one at a time or all together: the one
                 // chosen is the only one in the scene.
-                .chain(projectors.iter().cloned().map(SpatialSource::Projector))
-                .chain((projectors.len() > 1).then_some(SpatialSource::Projectors));
+                .map(|source| (source, None))
+                .chain(
+                    projectors
+                        .iter()
+                        .map(|n| (SpatialSource::Projectors, Some(n.clone()))),
+                )
+                .chain((projectors.len() > 1).then_some((SpatialSource::Projectors, None)));
                 for choice in choices {
                     let text = name(&choice);
-                    if ui.selectable_label(config.source == choice, text).clicked() {
-                        config.source = choice;
+                    if ui.selectable_label(current == choice, text).clicked() {
+                        (config.source, config.projector) = choice;
                         dirty = true;
                     }
                 }

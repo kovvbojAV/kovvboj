@@ -409,9 +409,8 @@ impl Default for LedSurface {
     }
 }
 
-/// STAGE's 3D layer, as saved: plain settings. The running scene is
-/// `crate::spatial`, built only with the `spatial` feature, so a set reads and
-/// writes the same in every build.
+/// STAGE's 3D layer, as saved: plain settings. The running scene is `crate::
+/// spatial` (`spatial` feature only), so a set reads the same in every build.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpatialConfig {
@@ -419,6 +418,8 @@ pub struct SpatialConfig {
     pub model_path: String,
     /// What the rig samples, projected through 3D space.
     pub source: SpatialSource,
+    /// With `Projectors`, only this one: a field, so older versions still load.
+    pub projector: Option<String>,
     pub camera: OrbitCamera,
     /// Mark each pixel in the colour it is sending.
     pub probe_preview: bool,
@@ -431,6 +432,7 @@ impl Default for SpatialConfig {
         Self {
             model_path: String::new(),
             source: SpatialSource::Master,
+            projector: None,
             camera: OrbitCamera::default(),
             probe_preview: true,
             projectors: Default::default(),
@@ -450,10 +452,8 @@ pub enum SpatialSource {
     Layer(String),
     /// What a STAGE surface shows, by uuid: its source, cropped to it.
     Surface(String),
-    /// Every STAGE projector's light, added where beams overlap.
+    /// The STAGE projectors' light, added where beams overlap.
     Projectors,
-    /// One STAGE projector's light, by name.
-    Projector(String),
 }
 
 /// How a virtual projector is nudged from where it starts: moved in metres,

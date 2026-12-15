@@ -231,9 +231,11 @@ pub fn prepare(
 ) {
     let config = &stage.spatial;
     // Only the projectors the Source names are in the scene.
-    let projectors: Vec<String> = match &config.source {
-        SpatialSource::Projectors => stage.projectors.iter().map(|p| p.name.clone()).collect(),
-        SpatialSource::Projector(name) => vec![name.clone()],
+    let projectors: Vec<String> = match (&config.source, &config.projector) {
+        (SpatialSource::Projectors, Some(name)) => vec![name.clone()],
+        (SpatialSource::Projectors, None) => {
+            stage.projectors.iter().map(|p| p.name.clone()).collect()
+        }
         _ => Vec::new(),
     };
     if config.model_path != rt.loaded || projectors != rt.loaded_projectors {
@@ -443,12 +445,9 @@ pub fn render(
             None => (None, FULL_CROP),
         },
         // The probes take the projectors' light; nothing to bind for them.
-        SpatialSource::Projectors | SpatialSource::Projector(_) => (None, FULL_CROP),
+        SpatialSource::Projectors => (None, FULL_CROP),
     };
-    let use_projectors = matches!(
-        config.source,
-        SpatialSource::Projectors | SpatialSource::Projector(_)
-    );
+    let use_projectors = config.source == SpatialSource::Projectors;
     scene.use_projectors(use_projectors);
     let sampler = sampler.get_or_insert_with(|| {
         device.create_sampler(&wgpu::SamplerDescriptor {
@@ -546,5 +545,26 @@ mod tests {
         // 170 RGBW pixels: 2 fit from ch 505, 128 fill U6, 40 end U7 at ch 160.
         let long = at(patch_rows(&[bar(170), bar(1)], (5, 505), 4));
         assert_eq!(long, [(5, 505), (7, 161)]);
+    }
+
+    /// One projector is saved beside `"Projectors"`, not as a new variant: a
+    /// KOVVBOJ that predates it must still load the set, or it would fall
+    /// back to an empty stage and save over the user's.
+    #[test]
+    fn one_projector_saves_in_a_form_older_versions_read() {
+        let config = crate::stage::SpatialConfig {
+            source: SpatialSource::Projectors,
+            projector: Some("Left".into()),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(json["source"], "Projectors", "a variant 0.3.1 knows");
+        assert_eq!(json["projector"], "Left");
+        let old: crate::stage::SpatialConfig =
+            serde_json::from_str(r#"{"source":"Projectors"}"#).unwrap();
+        assert_eq!(
+            old.projector, None,
+            "a set from before reads as all of them"
+        );
     }
 }
