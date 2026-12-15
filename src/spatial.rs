@@ -79,8 +79,10 @@ pub struct SpatialRuntime {
     scene: Option<Mutex<SpatialScene>>,
     /// The model path the scene was built from: a different one rebuilds it.
     loaded: String,
-    /// The STAGE projectors it was built for: adding or renaming one rebuilds
-    /// it, as a projector the model doesn't place gets a stand-in at build.
+    /// The projectors it was built with, which the Source chooses: a change
+    /// rebuilds it, as the engine places them at build.
+    /// ponytail: a rebuild hitches the 3D view; choosing a source is set-up,
+    /// not show time. Toggle projectors in place if that changes.
     loaded_projectors: Vec<String>,
     /// What the scene was last told, so it is told again only on a change.
     camera: Option<OrbitCamera>,
@@ -228,7 +230,12 @@ pub fn prepare(
     show_time_seconds: f64,
 ) {
     let config = &stage.spatial;
-    let projectors: Vec<String> = stage.projectors.iter().map(|p| p.name.clone()).collect();
+    // Only the projectors the Source names are in the scene.
+    let projectors: Vec<String> = match &config.source {
+        SpatialSource::Projectors => stage.projectors.iter().map(|p| p.name.clone()).collect(),
+        SpatialSource::Projector(name) => vec![name.clone()],
+        _ => Vec::new(),
+    };
     if config.model_path != rt.loaded || projectors != rt.loaded_projectors {
         load(rt, &config.model_path, projectors);
     }
@@ -436,9 +443,12 @@ pub fn render(
             None => (None, FULL_CROP),
         },
         // The probes take the projectors' light; nothing to bind for them.
-        SpatialSource::Projectors => (None, FULL_CROP),
+        SpatialSource::Projectors | SpatialSource::Projector(_) => (None, FULL_CROP),
     };
-    let use_projectors = config.source == SpatialSource::Projectors;
+    let use_projectors = matches!(
+        config.source,
+        SpatialSource::Projectors | SpatialSource::Projector(_)
+    );
     scene.use_projectors(use_projectors);
     let sampler = sampler.get_or_insert_with(|| {
         device.create_sampler(&wgpu::SamplerDescriptor {
