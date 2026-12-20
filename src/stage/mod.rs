@@ -425,6 +425,9 @@ pub struct SpatialConfig {
     pub probe_preview: bool,
     /// Each virtual projector's nudge, by its STAGE projector's name.
     pub projectors: std::collections::BTreeMap<String, ProjectorNudge>,
+    /// Hold the rig still: no render, no projector capture, no DMX from it,
+    /// even while its view is open or a lighting device carries it.
+    pub bypass: bool,
 }
 
 impl Default for SpatialConfig {
@@ -436,6 +439,7 @@ impl Default for SpatialConfig {
             camera: OrbitCamera::default(),
             probe_preview: true,
             projectors: Default::default(),
+            bypass: false,
         }
     }
 }

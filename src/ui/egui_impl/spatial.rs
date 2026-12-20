@@ -111,8 +111,11 @@ pub(super) fn draw_spatial_layer(
     let rect = egui::Rect::from_center_size(canvas_area.center(), size);
     let resp = ui.allocate_rect(rect, egui::Sense::click_and_drag());
     ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
+    // On screen: the rig runs while this is fresh. See `spatial::in_use`.
+    state.spatial.view_seen = Some(std::time::Instant::now());
+    let bypassed = state.stage.spatial.bypass;
     match state.spatial.view_id {
-        Some(id) if state.spatial.is_loaded() => {
+        Some(id) if state.spatial.is_loaded() && !bypassed => {
             ui.painter().image(
                 id,
                 rect,
@@ -123,7 +126,9 @@ pub(super) fn draw_spatial_layer(
             ui.ctx().request_repaint();
         }
         _ => {
-            let text = if state.spatial.is_loaded() {
+            let text = if bypassed {
+                "Bypassed"
+            } else if state.spatial.is_loaded() {
                 "Starting the 3D view…"
             } else {
                 "Load a glTF rig to see it here"
@@ -254,6 +259,13 @@ pub(super) fn draw_spatial_inspector(ui: &mut egui::Ui, state: &mut KovvbojAppSt
     });
     dirty |= ui
         .checkbox(&mut config.probe_preview, "Show pixel colours")
+        .changed();
+    dirty |= ui
+        .checkbox(&mut config.bypass, "Bypass")
+        .on_hover_text(
+            "Hold the rig still: no render, no projector capture, no DMX from it. \
+             Off, it still rests while its view is hidden and no device sends it.",
+        )
         .changed();
     ui.label(
         egui::RichText::new(

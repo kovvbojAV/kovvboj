@@ -15,6 +15,7 @@ use std::sync::{
     Mutex, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
+use std::time::{Duration, Instant};
 
 use rustjay_lighting::{DmxFrame, FixtureProfile, PatchSpan, SegmentColor};
 use rustjay_spatial::{
@@ -110,6 +111,26 @@ pub struct SpatialRuntime {
     sampler: Option<wgpu::Sampler>,
     /// Whether the chosen source had a picture this frame.
     pub source_live: bool,
+    /// When the STAGE 3D view was last drawn. The UI stamps it.
+    pub view_seen: Option<Instant>,
+    /// Whether the rig steps, renders and sends this frame. See [`in_use`].
+    active: bool,
+}
+
+/// How long the 3D view counts as on screen after it was last drawn. The UI
+/// draws it at its own rate, slower than the render loop, so a frame-exact
+/// check would stall the rig every other frame.
+const VIEW_GRACE: Duration = Duration::from_millis(500);
+
+/// Whether anything consumes the rig: its view is on screen, or an enabled
+/// lighting device sends its pixels. Bypass overrides both.
+fn in_use(stage: &KovvbojStage, view_seen: Option<Instant>, now: Instant) -> bool {
+    !stage.spatial.bypass
+        && (view_seen.is_some_and(|t| now.duration_since(t) < VIEW_GRACE)
+            || stage
+                .lighting_outputs
+                .iter()
+                .any(|o| o.enabled && o.spatial.is_some()))
 }
 
 impl SpatialRuntime {
@@ -159,6 +180,10 @@ impl SpatialRuntime {
         gamma: f32,
         color: &SegmentColor,
     ) {
+        // Held still, its colours are stale: leave the device's own channels.
+        if !self.active {
+            return;
+        }
         let Some(scene) = &self.scene else {
             return;
         };
@@ -241,6 +266,7 @@ pub fn prepare(
     if config.model_path != rt.loaded || projectors != rt.loaded_projectors {
         load(rt, &config.model_path, projectors);
     }
+    rt.active = rt.scene.is_some() && in_use(stage, rt.view_seen, Instant::now());
     let Some(scene) = rt.scene.as_mut() else {
         return;
     };
@@ -280,7 +306,11 @@ pub fn prepare(
         rt.fixtures = patch_rows(&bars, start, footprint);
         rt.patch = Some(wanted);
     }
-    scene.update(device, queue, show_time_seconds);
+    // Idle, Bevy and its task-pool threads cost ~half the app's CPU for a
+    // picture nobody sees. Loaded and patched still, so it wakes in a frame.
+    if rt.active {
+        scene.update(device, queue, show_time_seconds);
+    }
 }
 
 fn load(rt: &mut SpatialRuntime, path: &str, projectors: Vec<String>) {
@@ -371,7 +401,8 @@ pub fn capture_projectors(
     let wanted: Vec<Option<usize>> = rt
         .projectors
         .iter()
-        .map(|name| windows.iter().position(|w| w == name))
+        // Idle, nothing captures: each capture copies a whole projector frame.
+        .map(|name| windows.iter().position(|w| w == name).filter(|_| rt.active))
         .collect();
     for index in std::mem::take(&mut rt.capturing) {
         if !wanted.contains(&Some(index)) {
@@ -416,6 +447,9 @@ pub fn render(
     vertex_buffer: &wgpu::Buffer,
     show_time_seconds: f32,
 ) {
+    if !rt.active {
+        return;
+    }
     let config = &stage.spatial;
     let SpatialRuntime {
         scene,
@@ -545,6 +579,36 @@ mod tests {
         // 170 RGBW pixels: 2 fit from ch 505, 128 fill U6, 40 end U7 at ch 160.
         let long = at(patch_rows(&[bar(170), bar(1)], (5, 505), 4));
         assert_eq!(long, [(5, 505), (7, 161)]);
+    }
+
+    /// The rig steps only while its view is on screen or an enabled device
+    /// sends it, and never while bypassed: idle, it was half the app's CPU.
+    #[test]
+    fn rig_runs_only_while_seen_or_sent_and_never_bypassed() {
+        let now = Instant::now();
+        let mut stage = KovvbojStage::default();
+        assert!(!in_use(&stage, None, now), "nothing consumes it");
+        assert!(in_use(&stage, Some(now), now), "its view is on screen");
+        assert!(
+            !in_use(&stage, Some(now), now + VIEW_GRACE),
+            "its view closed"
+        );
+        stage.lighting_outputs.push(crate::stage::LightingOutput {
+            enabled: true,
+            spatial: Some(SpatialPatch::default()),
+            ..Default::default()
+        });
+        assert!(in_use(&stage, None, now), "a device sends it");
+        stage.lighting_outputs[0].enabled = false;
+        assert!(!in_use(&stage, None, now), "that device is off");
+        stage.lighting_outputs[0].enabled = true;
+        stage.spatial.bypass = true;
+        assert!(
+            !in_use(&stage, Some(now), now),
+            "bypass beats view and device"
+        );
+        let old: crate::stage::SpatialConfig = serde_json::from_str("{}").unwrap();
+        assert!(!old.bypass, "a set from before runs as it did");
     }
 
     /// One projector is saved beside `"Projectors"`, not as a new variant: a
