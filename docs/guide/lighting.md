@@ -156,6 +156,12 @@ inspector and nudge it: **move** x, y and z (metres), **yaw** and **pitch**
 field of view). **Reset to the model** puts it back. A projector keeps
 drawing for the 3D view even while its window is hidden behind others.
 
+The rig only runs while something uses it: while **STAGE → 3D** is on
+screen, or while an enabled lighting device sends it. Otherwise it rests and
+costs nothing. **Bypass** in the inspector holds it still even then: the view
+says *Bypassed*, and a device sending it holds the last look it had. Bypass
+is saved with the set.
+
 ![STAGE → 3D: the rig list with its surface, projector and bars' addresses on the left, the cube of LED bars in the 3D view with the master on its backdrop, and below, the source and the rig's colour trims.](img/stage-3d.png)
 
 The rig's DMX goes out with a lighting output. On the output's card in

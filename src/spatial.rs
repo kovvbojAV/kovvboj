@@ -100,8 +100,8 @@ pub struct SpatialRuntime {
     pub fixtures: Vec<FixtureRow>,
     /// The loaded model's surfaces, by name, in file order.
     pub surfaces: Vec<String>,
-    /// The virtual projectors, by name: the model's, then a stand-in for each
-    /// STAGE projector it doesn't place.
+    /// The virtual projectors, by name: those the Source chose, in its order,
+    /// each placed by the model's `PROJECTOR_<name>` or else at a stand-in spot.
     pub projectors: Vec<String>,
     /// What each virtual projector throws: the newest frame of the STAGE
     /// projector of its name, or `None` while there is none.
@@ -113,7 +113,8 @@ pub struct SpatialRuntime {
     pub source_live: bool,
     /// When the STAGE 3D view was last drawn. The UI stamps it.
     pub view_seen: Option<Instant>,
-    /// Whether the rig steps, renders and sends this frame. See [`in_use`].
+    /// Whether the rig steps and renders this frame. See [`in_use`]. Its DMX
+    /// goes out regardless: held still, the probes hold the last look.
     active: bool,
 }
 
@@ -180,10 +181,6 @@ impl SpatialRuntime {
         gamma: f32,
         color: &SegmentColor,
     ) {
-        // Held still, its colours are stale: leave the device's own channels.
-        if !self.active {
-            return;
-        }
         let Some(scene) = &self.scene else {
             return;
         };
@@ -255,14 +252,7 @@ pub fn prepare(
     show_time_seconds: f64,
 ) {
     let config = &stage.spatial;
-    // Only the projectors the Source names are in the scene.
-    let projectors: Vec<String> = match (&config.source, &config.projector) {
-        (SpatialSource::Projectors, Some(name)) => vec![name.clone()],
-        (SpatialSource::Projectors, None) => {
-            stage.projectors.iter().map(|p| p.name.clone()).collect()
-        }
-        _ => Vec::new(),
-    };
+    let projectors = scene_projectors(stage);
     if config.model_path != rt.loaded || projectors != rt.loaded_projectors {
         load(rt, &config.model_path, projectors);
     }
@@ -310,6 +300,20 @@ pub fn prepare(
     // picture nobody sees. Loaded and patched still, so it wakes in a frame.
     if rt.active {
         scene.update(device, queue, show_time_seconds);
+    }
+}
+
+/// The projectors in the scene: only those the Source names.
+/// ponytail: held by name, as the nudges are, so renaming the STAGE projector
+/// leaves a chosen one "(gone)" until it is picked again. Key both by the
+/// projector's uuid if renaming mid-set turns out to matter.
+fn scene_projectors(stage: &KovvbojStage) -> Vec<String> {
+    match (&stage.spatial.source, &stage.spatial.projector) {
+        (SpatialSource::Projectors, Some(name)) => vec![name.clone()],
+        (SpatialSource::Projectors, None) => {
+            stage.projectors.iter().map(|p| p.name.clone()).collect()
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -609,6 +613,26 @@ mod tests {
         );
         let old: crate::stage::SpatialConfig = serde_json::from_str("{}").unwrap();
         assert!(!old.bypass, "a set from before runs as it did");
+    }
+
+    /// Only the projectors the Source names are in the scene, and a chosen
+    /// one that's gone stays chosen rather than rebuilding every frame.
+    #[test]
+    fn the_source_names_the_scene_s_projectors() {
+        let mut stage = KovvbojStage::default();
+        for name in ["Left", "Right"] {
+            stage.projectors.push(crate::stage::KovvbojProjector {
+                name: name.into(),
+                ..Default::default()
+            });
+        }
+        assert!(scene_projectors(&stage).is_empty(), "Master: none");
+        stage.spatial.source = SpatialSource::Projectors;
+        assert_eq!(scene_projectors(&stage), ["Left", "Right"]);
+        stage.spatial.projector = Some("Right".into());
+        assert_eq!(scene_projectors(&stage), ["Right"]);
+        stage.spatial.projector = Some("Gone".into());
+        assert_eq!(scene_projectors(&stage), ["Gone"], "stable, a stand-in");
     }
 
     /// One projector is saved beside `"Projectors"`, not as a new variant: a

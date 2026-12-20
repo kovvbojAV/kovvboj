@@ -21,8 +21,9 @@ pub struct SpatialConfig {
     pub probe_preview: bool,
     /// Each virtual projector's nudge, by its STAGE projector's name.
     pub projectors: std::collections::BTreeMap<String, ProjectorNudge>,
-    /// Hold the rig still: no render, no projector capture, no DMX from it,
-    /// even while its view is open or a lighting device carries it.
+    /// Hold the rig still, even while its view is open or a lighting device
+    /// carries it: no render or projector capture, and its DMX holds the last
+    /// look.
     pub bypass: bool,
 }
 

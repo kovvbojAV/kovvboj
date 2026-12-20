@@ -263,8 +263,9 @@ pub(super) fn draw_spatial_inspector(ui: &mut egui::Ui, state: &mut KovvbojAppSt
     dirty |= ui
         .checkbox(&mut config.bypass, "Bypass")
         .on_hover_text(
-            "Hold the rig still: no render, no projector capture, no DMX from it. \
-             Off, it still rests while its view is hidden and no device sends it.",
+            "Hold the rig still: no render or projector capture, and its DMX \
+             holds the last look. Off, it still rests while its view is hidden \
+             and no device sends it.",
         )
         .changed();
     ui.label(
