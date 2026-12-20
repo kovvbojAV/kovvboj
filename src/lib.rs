@@ -237,7 +237,6 @@ pub mod api_state;
 #[cfg(all(feature = "api", feature = "mixer"))]
 mod app_commands;
 pub mod control;
-pub mod keymap;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod persistence;
@@ -403,9 +402,6 @@ pub struct KovvbojAppState {
     /// Wall-clock timestamp of the last auto-save. None until the first save fires.
     #[serde(skip)]
     pub auto_save_last: Option<std::time::Instant>,
-    /// Keymap bindings.
-    #[serde(skip)]
-    pub keymap: crate::keymap::Keymap,
     /// Cached projection subsystem handle for runtime headless output management.
     #[serde(skip)]
     #[cfg(feature = "projection")]
@@ -1055,13 +1051,6 @@ impl KovvbojAppState {
                 }
             }
         }
-        match self.workspace.save_keymap(&self.keymap) {
-            Ok(_) => log::info!("[Workspace] keymap saved"),
-            Err(e) => {
-                log::warn!("[Workspace] keymap save failed: {}", e);
-                failed.push(format!("keymap: {e}"));
-            }
-        }
         if !failed.is_empty() {
             self.pending_notices.push((
                 format!(
@@ -1116,7 +1105,7 @@ impl KovvbojAppState {
 
     /// Switch to `dir` without saving what is live.
     ///
-    /// ponytail: the stage and keymap are only replaced when the new workspace
+    /// ponytail: the stage is only replaced when the new workspace
     /// carries its own — a new set inherits the rig you are already patched
     /// into, which is what you want at a venue.
     fn load_workspace(&mut self, dir: PathBuf) {
@@ -1147,7 +1136,7 @@ impl KovvbojAppState {
             self.redo_stack.clear();
         }
         // Re-runs `prepare`'s first-frame block against the new directory:
-        // stage, keymap, favourites, saved layers/chains/groups.
+        // stage, favourites, saved layers/chains/groups.
         self.ready = false;
         log::info!("[Workspace] switched to {}", self.workspace.dir.display());
     }
@@ -1219,7 +1208,6 @@ impl Default for KovvbojAppState {
             pending_new_graph: false,
             workspace: crate::persistence::default_workspace(),
             auto_save_last: None,
-            keymap: crate::keymap::Keymap::default_bindings(),
             #[cfg(feature = "projection")]
             projection_handle: None,
             #[cfg(feature = "projection")]
@@ -3018,7 +3006,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                 log::info!("[ShaderWatcher] started");
             }
 
-            // First-frame workspace load: stage, keymap (scene is loaded in `init`).
+            // First-frame workspace load: the stage (scene is loaded in `init`).
             #[cfg(feature = "projection")]
             {
                 let stage_path = state.workspace.stage_path();
@@ -3081,21 +3069,6 @@ impl EffectPlugin for KovvbojRootPlugin {
                                 state.stage.projectors.len()
                             );
                         }
-                    }
-                }
-            }
-            let keymap_path = state.workspace.keymap_path();
-            if keymap_path.exists() {
-                match state.workspace.load_keymap() {
-                    Ok(km) => {
-                        state.keymap = km;
-                        log::info!(
-                            "[Workspace] loaded keymap with {} bindings",
-                            state.keymap.bindings.len()
-                        );
-                    }
-                    Err(e) => {
-                        log::warn!("[Workspace] failed to load keymap: {}", e);
                     }
                 }
             }
@@ -3426,10 +3399,6 @@ impl EffectPlugin for KovvbojRootPlugin {
                     log::warn!("[AutoSave] stage failed: {}", e);
                     failed.get_or_insert(e);
                 }
-            }
-            if let Err(e) = state.workspace.save_keymap(&state.keymap) {
-                log::warn!("[AutoSave] keymap failed: {}", e);
-                failed.get_or_insert(e);
             }
             // Once per interval, not once ever: a set that stops saving
             // mid-show is exactly the thing to keep hearing about.

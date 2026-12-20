@@ -1672,11 +1672,6 @@ mod egui_impl {
                 state.pending_effects.push(req);
             }
 
-            // Cmd+S manual save
-            if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {
-                state.save_workspace();
-            }
-
             // The master row: the dimmer, then the chain everything passes
             // through on its way out. Per-layer opacity and blend live on the
             // layer rows — repeating them here was the old channel model.

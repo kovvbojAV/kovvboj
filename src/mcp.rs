@@ -325,9 +325,7 @@ impl KovvbojMcp {
         .await
     }
 
-    #[tool(
-        description = "Save the live scene, stage/lighting patch, and keymap to the current workspace"
-    )]
+    #[tool(description = "Save the live scene and stage/lighting patch to the current workspace")]
     async fn save_show(&self) -> CallToolResult {
         self.accepted(AppCommand::SaveShow, "Save the current show".into())
             .await

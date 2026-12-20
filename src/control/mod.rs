@@ -7,6 +7,3 @@
 //! See VARDA_PORT.md Phase 5.
 
 pub mod param_router;
-
-/// Keyboard bindings layer.
-pub struct Keymap;
