@@ -19,6 +19,7 @@ use rustjay_gui::egui_theme::{Palette, set_palette};
 use rustjay_gui::egui_widgets::{PillState, status_pill};
 use std::sync::{Arc, Mutex};
 
+mod keys;
 mod remote;
 
 /// Which full-screen workflow the centre column shows.
@@ -400,33 +401,40 @@ impl AnyEguiShell for KovvbojShell {
             }
         }
 
+        // Every shortcut is a ⌘ combo, so none fires while a name is being typed.
+        let keys = ui.input_mut(keys::read);
         // ⌘Z / ⇧⌘Z. Structural edits only — see `KovvbojAppState::push_undo_from`.
-        let (undo_pressed, redo_pressed) = ui.input_mut(|i| {
-            (
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
-                i.consume_key(
-                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                    egui::Key::Z,
-                ),
-            )
-        });
-        if (undo_pressed || redo_pressed)
+        if (keys.undo || keys.redo)
             && let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>()
         {
-            if redo_pressed {
+            if keys.redo {
                 state.redo();
             } else {
                 state.undo();
             }
         }
+        if let Some(mode) = keys.mode {
+            self.mode = mode;
+        }
+        // Only MIX has anything to hide, as with its button.
+        if keys.focus && self.mode == Mode::Mix {
+            self.focus = !self.focus;
+        }
 
-        // ⌘T — TAKE. A modifier combo, so it cannot fire while a name is being
-        // typed into a text field.
+        // ⌘T — TAKE; ⇧⌘A / ⇧⌘B mute a deck, as its M button does.
         #[cfg(feature = "mixer")]
         {
-            let take_pressed =
-                ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::T));
-            if take_pressed {
+            if let Some(deck) = keys.mute_deck
+                && let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>()
+                && let Ok(mut m) = state.mixer.lock()
+                && let Some(g) = m
+                    .groups
+                    .iter_mut()
+                    .find(|g| g.uuid == [crate::DECK_A, crate::DECK_B][deck])
+            {
+                g.mute = !g.mute;
+            }
+            if keys.take {
                 let secs = host
                     .engine()
                     .lock()
@@ -465,7 +473,7 @@ impl AnyEguiShell for KovvbojShell {
         }
 
         // ⌘S from anywhere, not just the mixer tab.
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S))
+        if keys.save
             && let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>()
         {
             state.save_workspace();

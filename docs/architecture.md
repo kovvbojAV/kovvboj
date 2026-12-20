@@ -80,7 +80,7 @@ and OUTPUT modes; everything else opens as windows from the View menu.
   and re-ordering layers and effects. Parameter changes are deliberately not
   undoable — they are continuous and driven by MIDI/LFO/OSC.
 - **Workspaces** — a workspace is a directory (`.kovvboj/` beside the app by
-  default): scene, stage, keymap and your saved layers/chains/groups. The File
+  default): scene, stage and your saved layers/chains/groups. The File
   menu makes and switches them — New, Open, Open Recent, Save (⌘S), Save As,
   Revert to Saved — saving the live set before it switches. New into a folder
   that already holds a scene opens it rather than overwriting it.

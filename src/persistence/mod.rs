@@ -3,7 +3,6 @@
 //! - `scene.json`  — channels, decks, effects, modulation, crossfader, sequences
 //! - `stage.json`  — surface layout, outputs, warp calibration
 //! - `midi.json`   — MIDI controller mappings
-//! - `keymap.json` — keyboard shortcut bindings
 //! - `presets/`    — saved deck/channel presets
 //!
 //! See VARDA_PORT.md Phase 11.
@@ -40,10 +39,6 @@ impl Workspace {
 
     pub fn stage_path(&self) -> PathBuf {
         self.dir.join("stage.json")
-    }
-
-    pub fn keymap_path(&self) -> PathBuf {
-        self.dir.join("keymap.json")
     }
 
     pub fn ui_path(&self) -> PathBuf {
@@ -111,7 +106,7 @@ impl Workspace {
 
     /// Where state that belongs to the rig rather than to one show lives.
     ///
-    /// A workspace is a set: its scene, its stage, its keymap. Saved layers and
+    /// A workspace is a set: its scene and its stage. Saved layers and
     /// favourites are not that — they are building blocks you assemble sets
     /// from, and having them vanish when you open a new set makes them useless.
     /// Same call [`recent_path`] makes for the recent-sets list.
@@ -440,23 +435,6 @@ impl Workspace {
         }
         log::info!("[Workspace] stage loaded from {}", path.display());
         Ok(stage)
-    }
-
-    pub fn save_keymap(&self, keymap: &crate::keymap::Keymap) -> anyhow::Result<()> {
-        self.ensure_dir()?;
-        let path = self.keymap_path();
-        let json = serde_json::to_string_pretty(keymap)?;
-        std::fs::write(&path, json)?;
-        log::info!("[Workspace] keymap saved to {}", path.display());
-        Ok(())
-    }
-
-    pub fn load_keymap(&self) -> anyhow::Result<crate::keymap::Keymap> {
-        let path = self.keymap_path();
-        let json = std::fs::read_to_string(&path)?;
-        let keymap: crate::keymap::Keymap = serde_json::from_str(&json)?;
-        log::info!("[Workspace] keymap loaded from {}", path.display());
-        Ok(keymap)
     }
 
     pub fn exists(&self) -> bool {

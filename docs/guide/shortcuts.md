@@ -10,7 +10,12 @@ On Windows and Linux, use **Ctrl** wherever this page says **⌘**.
 | **⌘Z** | Undo a structural change (adding, removing, moving, or reordering a layer or effect). |
 | **⇧⌘Z** | Redo. |
 | **⌘T** | **TAKE**: crossfade to the other deck over the TAKE time. |
-| **Esc** | Leave focus mode (library and inspector hidden), or close the About box. |
+| **⇧⌘A** / **⇧⌘B** | Mute or unmute deck A / deck B. |
+| **⌘B** | Tap the tempo. |
+| **⌘1** / **⌘2** / **⌘3** | Switch to **MIX** / **STAGE** / **OUTPUT**. |
+| **⌘.** | Focus mode in MIX: hide or show the library and inspector. |
+| **Esc** | Leave focus mode, or close the About box. |
+| **⌘Q** | Quit. |
 | **⌘-click** or **Shift-click** a layer | Add it to the pick, to make a group. |
 | **Enter** | Confirm a name you're typing (deck, chain, layer). |
 
@@ -21,8 +26,10 @@ LFOs, and OSC move them all the time.
 
 | Keys | Action |
 |---|---|
-| **Shift+F** | Toggle fullscreen. |
+| **⌘F** | Toggle fullscreen. |
 | **Esc** | Leave fullscreen. |
 
 **Esc** only ever *leaves* fullscreen. It never closes an output, so a stray
 key press mid-show can't black out the room.
+
+Every shortcut holds **⌘** (**Ctrl**), so none fires while you type a name.

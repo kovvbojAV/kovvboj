@@ -31,7 +31,7 @@ don't have a camera, or don't want one, delete that layer with its **×**.
 ### Where your work is saved
 
 Everything you build lives in a **workspace**. A workspace is a folder that
-holds your scene, stage, keymap, and saved layers, chains, and decks.
+holds your scene, stage, and saved layers, chains, and decks.
 
 KOVVBOJ uses a `.kovvboj` folder in the directory you started it from if one
 exists. Otherwise it uses your user data folder:
