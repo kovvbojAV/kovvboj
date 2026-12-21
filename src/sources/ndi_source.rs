@@ -21,6 +21,8 @@ pub struct NdiSource {
     /// Staging buffers whose copy was encoded last frame, so it has been
     /// submitted by now and they can be mapped again.
     pending_remap: Vec<wgpu::Buffer>,
+    /// The frame size last refused as too large for this GPU, once said.
+    refused: Option<(u32, u32)>,
 }
 
 impl NdiSource {
@@ -39,6 +41,7 @@ impl NdiSource {
             height: 1080,
             layout: rustjay_io::NdiPixelLayout::Bgra,
             pending_remap: Vec::new(),
+            refused: None,
         }
     }
 
@@ -126,13 +129,56 @@ impl EffectInstance for NdiSource {
         ctx: &mut RenderCtx<'_>,
         _inputs: &[EffectInput<'_>],
         target: RenderTarget<'_>,
-        _engine: &EngineState,
+        engine: &EngineState,
     ) {
         if !self.started {
             return;
         }
 
         if let Some(frame) = self.receiver.get_latest_frame() {
+            // A frame is its sender's size. One past this GPU's texture limit
+            // would be a validation panic on the render thread (#47): it's
+            // refused, the layer shows nothing, and the notice says so once.
+            let texels = match frame.layout {
+                rustjay_io::NdiPixelLayout::Uyvy => frame.width.div_ceil(2),
+                rustjay_io::NdiPixelLayout::Bgra => frame.width,
+            };
+            if !rustjay_render::texture::fits(&ctx.device.limits(), texels, frame.height) {
+                let size = (frame.width, frame.height);
+                if self.refused != Some(size) {
+                    self.refused = Some(size);
+                    let max = ctx.device.limits().max_texture_dimension_2d;
+                    engine.notify(
+                        format!(
+                            "NDI {}: its {}×{} frames don't fit this GPU's {max} px texture limit",
+                            self.source_name, size.0, size.1
+                        ),
+                        rustjay_core::NotificationLevel::Error,
+                        std::time::Duration::from_secs(8),
+                    );
+                }
+                (self.texture, self.view) = (None, None);
+                match frame.staged {
+                    Some(staged) => self.pending_remap.push(staged.buffer),
+                    None => self.receiver.recycle(frame.data),
+                }
+                // Cleared, so the last frame that fit doesn't stay up.
+                ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("NdiSource refused"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target.view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                return;
+            }
+            self.refused = None;
             self.ensure_texture(ctx.device, frame.width, frame.height, frame.layout);
             let texel_width = self.texel_width();
             let size = wgpu::Extent3d {
