@@ -384,7 +384,7 @@ impl Workspace {
         self.ensure_dir()?;
         let path = self.scene_path();
         let json = serde_json::to_string_pretty(scene)?;
-        std::fs::write(&path, json)?;
+        write_atomically(&path, json.as_bytes())?;
         log::info!("[Workspace] scene saved to {}", path.display());
         Ok(())
     }
@@ -402,14 +402,45 @@ impl Workspace {
     /// For a scene this build is about to replace: the auto-save would
     /// otherwise overwrite the only copy of it thirty seconds after launch.
     pub fn backup_scene(&self) -> std::io::Result<PathBuf> {
+        self.backup(&self.scene_path())
+    }
+
+    /// Copy a workspace file to `<name>.bak-<unix time>` beside it, never
+    /// over an earlier copy: another in the same second gets `-2`, `-3`, ….
+    fn backup(&self, path: &Path) -> std::io::Result<PathBuf> {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let bak = self.dir.join(format!("scene.json.bak-{ts}"));
-        std::fs::copy(self.scene_path(), &bak)?;
-        log::warn!("[Workspace] kept a copy of the scene at {}", bak.display());
-        Ok(bak)
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let mut src = std::fs::File::open(path)?;
+        let mut n = 1;
+        loop {
+            let suffix = if n == 1 {
+                String::new()
+            } else {
+                format!("-{n}")
+            };
+            let bak = self.dir.join(format!("{name}.bak-{ts}{suffix}"));
+            let mut dst = match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&bak)
+            {
+                Ok(dst) => dst,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    n += 1;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            if let Err(e) = std::io::copy(&mut src, &mut dst).and_then(|_| dst.sync_all()) {
+                let _ = std::fs::remove_file(&bak);
+                return Err(e);
+            }
+            log::warn!("[Workspace] kept a copy of {name} at {}", bak.display());
+            return Ok(bak);
+        }
     }
 
     #[cfg(feature = "projection")]
@@ -417,7 +448,7 @@ impl Workspace {
         self.ensure_dir()?;
         let path = self.stage_path();
         let json = serde_json::to_string_pretty(stage)?;
-        std::fs::write(&path, json)?;
+        write_atomically(&path, json.as_bytes())?;
         log::info!("[Workspace] stage saved to {}", path.display());
         Ok(())
     }
@@ -437,9 +468,58 @@ impl Workspace {
         Ok(stage)
     }
 
+    /// The stage, if there is one that loads, and a notice for the user.
+    ///
+    /// A `stage.json` that can't be read is copied aside first: the auto-save
+    /// writes the live stage over it within a second of the set opening.
+    #[cfg(feature = "projection")]
+    pub fn load_stage_or_backup(&self) -> (Option<crate::stage::KovvbojStage>, Option<String>) {
+        if !self.stage_path().exists() {
+            return (None, None);
+        }
+        match self.load_stage() {
+            Ok(stage) => (Some(stage), None),
+            Err(e) => {
+                log::warn!("[Workspace] failed to load stage: {e}");
+                let path = self.stage_path();
+                let kept = match self.backup(&path) {
+                    Ok(bak) => format!("a copy was kept at {}", bak.display()),
+                    Err(b) => format!(
+                        "it could NOT be copied aside ({b}): copy it somewhere safe now, \
+                         as the next save that can write there replaces it"
+                    ),
+                };
+                let notice = format!(
+                    "{} could not be read: {e}. The current stage stays in use; {kept}.",
+                    path.display()
+                );
+                (None, Some(notice))
+            }
+        }
+    }
+
     pub fn exists(&self) -> bool {
         self.scene_path().exists()
     }
+}
+
+/// Replace `path` with `bytes` so that a crash, a full disk or a folder that
+/// refuses new files leaves the old file whole: a temp file beside it is
+/// written and synced, then renamed over it. A symlinked file is written
+/// through to its target.
+fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut tmp = path.clone().into_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let written = std::fs::File::create(&tmp)
+        .and_then(|mut f| f.write_all(bytes).and_then(|_| f.sync_all()))
+        .and_then(|_| std::fs::rename(&tmp, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// Default workspace path: `./.kovvboj/` relative to CWD.
@@ -643,6 +723,143 @@ mod tests {
         promote(&mut list, Path::new("/sets/5"));
         assert_eq!(list[0], PathBuf::from("/sets/5"));
         assert_eq!(list.iter().filter(|p| p.ends_with("5")).count(), 1);
+    }
+}
+
+#[cfg(all(test, feature = "projection"))]
+mod stage_tests {
+    use super::*;
+
+    fn fresh(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kv-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn copies(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().contains("stage.json.bak-"))
+            .collect()
+    }
+
+    /// What a 0.3.2 build writes after `inf` is typed into a nudge (#35): the
+    /// offset is saved as null, which no longer loads.
+    fn unreadable() -> String {
+        let mut v = serde_json::to_value(crate::stage::KovvbojStage::default()).unwrap();
+        v["spatial"]["projectors"]["Projector"] = serde_json::json!({"offset": [null, 0.0, 0.0]});
+        serde_json::to_string_pretty(&v).unwrap()
+    }
+
+    /// The bug (#33): a `stage.json` that no longer parsed was only logged,
+    /// and the first auto-save wrote the live stage over it. Now it is copied
+    /// aside first and the notice says where.
+    #[test]
+    fn an_unreadable_stage_is_kept_before_the_auto_save_replaces_it() {
+        let dir = fresh("stage-bak");
+        let ws = Workspace::new(&dir);
+
+        // Nothing there: nothing to say, nothing copied.
+        let (stage, notice) = ws.load_stage_or_backup();
+        assert!(stage.is_none() && notice.is_none());
+
+        std::fs::write(ws.stage_path(), unreadable()).unwrap();
+        let (stage, notice) = ws.load_stage_or_backup();
+        assert!(stage.is_none());
+        let kept = copies(&dir);
+        assert_eq!(kept.len(), 1, "one copy: {kept:?}");
+        let notice = notice.expect("a notice");
+        assert!(notice.contains(&kept[0].display().to_string()), "{notice}");
+
+        // The auto-save then writes the live stage; the copy keeps the user's.
+        ws.save_stage(&crate::stage::KovvbojStage::default())
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), unreadable());
+
+        // A stage that loads is left alone: no copy, no notice.
+        std::fs::remove_file(&kept[0]).unwrap();
+        let (stage, notice) = ws.load_stage_or_backup();
+        assert!(stage.is_some() && notice.is_none());
+        assert!(copies(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy never replaces an earlier one, even within the same second.
+    #[test]
+    fn a_copy_never_replaces_an_earlier_one() {
+        let dir = fresh("stage-bak-same-second");
+        let ws = Workspace::new(&dir);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        for t in [now, now + 1] {
+            std::fs::write(dir.join(format!("stage.json.bak-{t}")), "earlier").unwrap();
+        }
+        std::fs::write(ws.stage_path(), unreadable()).unwrap();
+        let (_, notice) = ws.load_stage_or_backup();
+        assert!(notice.expect("a notice").contains("a copy was kept"));
+        for t in [now, now + 1] {
+            let earlier = dir.join(format!("stage.json.bak-{t}"));
+            assert_eq!(std::fs::read_to_string(earlier).unwrap(), "earlier");
+        }
+        let fresh_copies = copies(&dir)
+            .into_iter()
+            .filter(|p| std::fs::read_to_string(p).unwrap() == unreadable())
+            .count();
+        assert_eq!(fresh_copies, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A folder that takes edits but no new files can't hold a copy. The save
+    /// that follows must then fail rather than write over the only one.
+    #[cfg(unix)]
+    #[test]
+    fn an_uncopyable_stage_is_never_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fresh("stage-locked");
+        let ws = Workspace::new(&dir);
+        std::fs::write(ws.stage_path(), unreadable()).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let unlock = || std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
+        // Root ignores the folder's mode: nothing to prove there.
+        if std::fs::write(dir.join("probe"), "").is_ok() {
+            unlock().unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let (_, notice) = ws.load_stage_or_backup();
+        let saved = ws.save_stage(&crate::stage::KovvbojStage::default());
+        unlock().unwrap();
+        assert!(notice.expect("a notice").contains("could NOT"));
+        assert!(saved.is_err(), "the save must fail, not truncate the file");
+        assert_eq!(
+            std::fs::read_to_string(ws.stage_path()).unwrap(),
+            unreadable()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Between opening a set and the frame that reads it, a save must not
+    /// write the previous set's stage into the new folder.
+    #[test]
+    fn a_save_before_the_set_is_read_leaves_its_stage_alone() {
+        let dir = fresh("stage-unread");
+        std::fs::write(dir.join("stage.json"), "theirs").unwrap();
+        let mut state = crate::KovvbojAppState {
+            workspace: Workspace::new(&dir),
+            ready: false,
+            ..Default::default()
+        };
+        state.save_workspace();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("stage.json")).unwrap(),
+            "theirs"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
