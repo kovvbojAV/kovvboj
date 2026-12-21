@@ -9,6 +9,18 @@
 //!
 //! See VARDA_PORT.md §5 and `examples/delta-egui`.
 
+/// A canvas length or position in pixels, bounded so a typed `inf` or `nan`
+/// can't reach a saved set (#35). Off the canvas is fine; past this isn't.
+#[cfg(feature = "projection")]
+fn px(value: &mut f32) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .speed(1.0)
+        .suffix(" px")
+        .range(-PX..=PX)
+}
+#[cfg(feature = "projection")]
+const PX: f32 = 100_000.0;
+
 /// Canonical id of the master dimmer.
 ///
 /// A real engine parameter rather than a UI-level multiply, so a blackout fader
@@ -6906,31 +6918,17 @@ mod egui_impl {
                         let mut changed = false;
                         ui.horizontal(|ui| {
                             ui.label("X:");
-                            if ui
-                                .add(egui::DragValue::new(&mut x_px).speed(1.0).suffix(" px"))
-                                .changed()
-                            {
+                            if ui.add(px(&mut x_px)).changed() {
                                 changed = true;
                             }
                             ui.label("Y:");
-                            if ui
-                                .add(egui::DragValue::new(&mut y_px).speed(1.0).suffix(" px"))
-                                .changed()
-                            {
+                            if ui.add(px(&mut y_px)).changed() {
                                 changed = true;
                             }
                         });
                         ui.horizontal(|ui| {
                             ui.label("Ø:");
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut diam_px)
-                                        .speed(1.0)
-                                        .range(1.0..=f32::MAX)
-                                        .suffix(" px"),
-                                )
-                                .changed()
-                            {
+                            if ui.add(px(&mut diam_px).range(1.0..=PX)).changed() {
                                 changed = true;
                             }
                         });
@@ -6956,43 +6954,21 @@ mod egui_impl {
                         let mut changed = false;
                         ui.horizontal(|ui| {
                             ui.label("X:");
-                            if ui
-                                .add(egui::DragValue::new(&mut x_px).speed(1.0).suffix(" px"))
-                                .changed()
-                            {
+                            if ui.add(px(&mut x_px)).changed() {
                                 changed = true;
                             }
                             ui.label("Y:");
-                            if ui
-                                .add(egui::DragValue::new(&mut y_px).speed(1.0).suffix(" px"))
-                                .changed()
-                            {
+                            if ui.add(px(&mut y_px)).changed() {
                                 changed = true;
                             }
                         });
                         ui.horizontal(|ui| {
                             ui.label("W:");
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut w_px)
-                                        .speed(1.0)
-                                        .range(1.0..=f32::MAX)
-                                        .suffix(" px"),
-                                )
-                                .changed()
-                            {
+                            if ui.add(px(&mut w_px).range(1.0..=PX)).changed() {
                                 changed = true;
                             }
                             ui.label("H:");
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut h_px)
-                                        .speed(1.0)
-                                        .range(1.0..=f32::MAX)
-                                        .suffix(" px"),
-                                )
-                                .changed()
-                            {
+                            if ui.add(px(&mut h_px).range(1.0..=PX)).changed() {
                                 changed = true;
                             }
                         });
@@ -7062,17 +7038,11 @@ mod egui_impl {
                                     ui.label(format!("{i}:"));
                                     let mut x = v[0] * cw;
                                     let mut y = v[1] * ch;
-                                    if ui
-                                        .add(egui::DragValue::new(&mut x).speed(1.0).suffix(" px"))
-                                        .changed()
-                                    {
+                                    if ui.add(px(&mut x)).changed() {
                                         v[0] = x / cw;
                                         verts_changed = true;
                                     }
-                                    if ui
-                                        .add(egui::DragValue::new(&mut y).speed(1.0).suffix(" px"))
-                                        .changed()
-                                    {
+                                    if ui.add(px(&mut y)).changed() {
                                         v[1] = y / ch;
                                         verts_changed = true;
                                     }
@@ -7160,17 +7130,11 @@ mod egui_impl {
                                     let oh = (*oh).max(1) as f32;
                                     let mut x = corner[0] * ow;
                                     let mut y = corner[1] * oh;
-                                    if ui
-                                        .add(egui::DragValue::new(&mut x).speed(1.0).suffix(" px"))
-                                        .changed()
-                                    {
+                                    if ui.add(px(&mut x)).changed() {
                                         corner[0] = (x / ow).clamp(0.0, 1.0);
                                         warp_dirty = true;
                                     }
-                                    if ui
-                                        .add(egui::DragValue::new(&mut y).speed(1.0).suffix(" px"))
-                                        .changed()
-                                    {
+                                    if ui.add(px(&mut y)).changed() {
                                         corner[1] = (y / oh).clamp(0.0, 1.0);
                                         warp_dirty = true;
                                     }
@@ -7323,26 +7287,12 @@ mod egui_impl {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Az:");
-                        if ui
-                            .add(egui::DragValue::new(&mut dome_rotation[0]).speed(0.01))
-                            .changed()
+                        // Bounded, so a typed `inf` or `nan` can't reach the set.
+                        for (label, value) in ["Az:", "El:", "Roll:"].iter().zip(&mut dome_rotation)
                         {
-                            dirty = true;
-                        }
-                        ui.label("El:");
-                        if ui
-                            .add(egui::DragValue::new(&mut dome_rotation[1]).speed(0.01))
-                            .changed()
-                        {
-                            dirty = true;
-                        }
-                        ui.label("Roll:");
-                        if ui
-                            .add(egui::DragValue::new(&mut dome_rotation[2]).speed(0.01))
-                            .changed()
-                        {
-                            dirty = true;
+                            ui.label(*label);
+                            let value = egui::DragValue::new(value).speed(0.01);
+                            dirty |= ui.add(value.range(-1000.0..=1000.0)).changed();
                         }
                     });
                     if dirty {

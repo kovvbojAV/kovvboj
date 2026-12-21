@@ -3281,10 +3281,7 @@ impl EffectPlugin for KovvbojRootPlugin {
             // mid-show is exactly the thing to keep hearing about.
             if let Some(e) = failed {
                 engine.notify(
-                    format!(
-                        "Auto-save failed — {} is not writable: {e}",
-                        state.workspace.dir.display()
-                    ),
+                    format!("Auto-save to {} failed: {e}", state.workspace.dir.display()),
                     rustjay_core::NotificationLevel::Error,
                     std::time::Duration::from_secs(8),
                 );
