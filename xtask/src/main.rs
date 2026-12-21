@@ -17,9 +17,10 @@ fn main() -> ExitCode {
         Some("credits") => credits(&root),
         Some("file-size") => file_size(&root),
         Some("ui-literals") => ui_literals(&root),
+        Some("reachability") => reachability(&root),
         Some("maintainer") => maintainer::run(&root, std::env::args().any(|a| a == "--ci")),
         _ => Err(
-            "usage: cargo xtask <gates | credits | file-size | ui-literals | maintainer [--ci]>\n\
+            "usage: cargo xtask <gates | credits | file-size | ui-literals | reachability | maintainer [--ci]>\n\
                   gates runs everything CI requires, for this OS; maintainer drives the\n\
                   real app (see CONTRIBUTING.md)"
                 .into(),
@@ -102,10 +103,11 @@ fn gate_list() -> Vec<(&'static str, Vec<&'static str>)> {
 
 fn gates(root: &Path) -> Result<(), String> {
     println!("gates: root {}", root.display());
-    let own: [(&str, Check); 3] = [
+    let own: [(&str, Check); 4] = [
         ("credits", credits),
         ("file-size", file_size),
         ("ui-literals", ui_literals),
+        ("reachability", reachability),
     ];
     let mut passed = Vec::new();
     for (name, check) in own {
@@ -283,11 +285,8 @@ fn ui_literals(root: &Path) -> Result<(), String> {
 
 /// `(literal colours, glyph labels)` in one file's shipped code.
 fn count_ui_literals(src: &str) -> (usize, usize) {
-    // ponytail: shipped code is what precedes the first `#[cfg(test)]`; a test
-    // module in the middle of a file would be counted with it.
-    let shipped = src.split("#[cfg(test)]").next().unwrap_or_default();
     let mut found = (0, 0);
-    for line in shipped.lines() {
+    for line in shipped(src).lines() {
         if line.trim_start().starts_with("//") {
             continue;
         }
@@ -308,6 +307,100 @@ fn count_ui_literals(src: &str) -> (usize, usize) {
     found
 }
 
+/// A file's shipped code.
+// ponytail: what precedes the first `#[cfg(test)]`; a test module in the
+// middle of a file would be counted with it.
+fn shipped(src: &str) -> &str {
+    src.split("#[cfg(test)]").next().unwrap_or_default()
+}
+
+/// Every command the API and MCP accept (`AppCommand`) is one a person can do
+/// in the UI too. A row names the sink both paths share, which shipped UI code
+/// must use; a command with no UI surface is in `API_ONLY` with its reason.
+/// The variants are read from the enum, so a new one with no row fails.
+// ponytail: proves the UI names the shared sink, not that a control reaches
+// it; drive each command through the kittest harness if that ever matters.
+const REACHED: &[(&str, &str)] = &[
+    ("AddLayer", "pending_layers.push("),
+    ("AddEffect", "pending_effects.push("),
+    ("RemoveLayer", "PendingRemoval {"),
+    ("ConfigureArtNet", "OutputType::ArtNet"),
+    ("SaveShow", "save_workspace()"),
+    ("Record", "remote::set_recording("),
+    ("RecordHeadless", "rec_button(ui, &mut hl.recording)"),
+    ("ShowView", "self.mode = mode"),
+];
+
+/// Commands with no UI surface, and why.
+const API_ONLY: &[(&str, &str)] = &[(
+    "Screenshot",
+    "the maintainer harness's and the guide's PNGs of the control window; \
+     a person uses the OS's screenshot",
+)];
+
+fn reachability(root: &Path) -> Result<(), String> {
+    let api = std::fs::read_to_string(root.join("src/api_state.rs"))
+        .map_err(|e| format!("src/api_state.rs: {e}"))?;
+    let commands = enum_variants(&api, "AppCommand");
+    // shell/remote.rs is the API's own way into the shell, not UI.
+    let ui: String = tracked(root, &["src/ui/*.rs", "src/shell.rs", "src/shell/*.rs"])?
+        .iter()
+        .filter(|p| *p != "src/shell/remote.rs")
+        .map(|p| shipped(&std::fs::read_to_string(root.join(p)).unwrap_or_default()).to_owned())
+        .collect();
+    let mut problems = Vec::new();
+    if commands.len() < 9 || !commands.contains(&"AddLayer") {
+        problems.push(format!(
+            "src/api_state.rs: read only {commands:?} from `enum AppCommand`: fix the scan"
+        ));
+    }
+    for c in &commands {
+        let reached = REACHED.iter().any(|r| r.0 == *c);
+        match (reached, API_ONLY.iter().any(|r| r.0 == *c)) {
+            (false, false) => problems.push(format!(
+                "{c}: the API takes it but the UI has no row: give it a UI surface and a \
+                 REACHED row, or an API_ONLY row with the reason"
+            )),
+            (true, true) => problems.push(format!("{c}: in both REACHED and API_ONLY")),
+            _ => {}
+        }
+    }
+    for (c, sink) in REACHED {
+        if !commands.contains(c) {
+            problems.push(format!("{c}: no longer a command: remove its row"));
+        } else if !ui.contains(sink) {
+            problems.push(format!(
+                "{c}: the UI no longer uses `{sink}`: fix the UI or the row"
+            ));
+        }
+    }
+    for (c, _) in API_ONLY {
+        if !commands.contains(c) {
+            problems.push(format!("{c}: no longer a command: remove its row"));
+        }
+    }
+    finish_counting("reachability", commands.len(), "commands", problems)
+}
+
+/// The variant names of `enum <name>` in `src`, read at its 4-space indent.
+fn enum_variants<'a>(src: &'a str, name: &str) -> Vec<&'a str> {
+    let head = format!("pub enum {name} {{");
+    let Some(start) = src.find(&head) else {
+        return Vec::new();
+    };
+    src[start + head.len()..]
+        .lines()
+        .take_while(|l| *l != "}")
+        .filter_map(|l| l.strip_prefix("    "))
+        .filter(|l| l.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(|l| {
+            l.split(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .unwrap_or(l)
+        })
+        .collect()
+}
+
 /// Runs cargo in the checkout; Err if it fails.
 fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -323,8 +416,17 @@ fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 fn finish(gate: &str, checked: usize, problems: Vec<String>) -> Result<(), String> {
+    finish_counting(gate, checked, "files", problems)
+}
+
+fn finish_counting(
+    gate: &str,
+    checked: usize,
+    what: &str,
+    problems: Vec<String>,
+) -> Result<(), String> {
     if problems.is_empty() {
-        println!("{gate}: {checked} files, ok");
+        println!("{gate}: {checked} {what}, ok");
         return Ok(());
     }
     for p in &problems {
@@ -355,7 +457,15 @@ fn tracked(root: &Path, pathspecs: &[&str]) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{count_ui_literals, credited};
+    use super::{count_ui_literals, credited, enum_variants};
+
+    #[test]
+    fn reads_variants_at_the_enum_indent() {
+        let src = "pub enum Other {\n    Nope,\n}\npub enum Cmd {\n    /// Doc.\n    \
+                   #[cfg(x)]\n    Add {\n        Field: u8,\n    },\n    Save,\n    View(u8),\n}\n";
+        assert_eq!(enum_variants(src, "Cmd"), ["Add", "Save", "View"]);
+        assert!(enum_variants(src, "Missing").is_empty());
+    }
 
     #[test]
     fn counts_literal_colours_and_glyph_labels_in_shipped_code() {

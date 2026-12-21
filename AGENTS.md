@@ -71,6 +71,8 @@ template. Don't weaken or remove a gate to make a change pass.
 - UI paints with `colors::*` roles and draws `Icon`s, not literal colours or
   glyph text (`cargo xtask ui-literals`, a ratchet like file-size). A label
   names its shortcut with `Context::format_shortcut`, never a typed ⌘.
+- A new API or MCP command needs a UI surface, or an `API_ONLY` row saying why
+  not (`cargo xtask reachability`).
 - Run a gate, read its pass line, then commit. Never chain a commit after a
   gate piped into `tail` or `echo`, which drops its exit status.
 - A failing test is never rerun to make it pass: report its output verbatim and
