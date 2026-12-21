@@ -64,6 +64,12 @@ template. Don't weaken or remove a gate to make a change pass.
   verdict on the pull request and resolve the findings.
 - New bundled shaders, fonts and icons need their credit (`cargo xtask
   credits`); files may not grow past the size ratchet (`cargo xtask file-size`).
+- Don't change a test's expected value or a snapshot to make it pass. If one
+  has to change, the pull request says why.
+- Ask before adding a dependency.
+- Fill in the template's AI use section: it is the project's AI usage record.
+- The same failure twice, an ambiguous spec, or a step that needs one of these
+  rules broken: stop and ask, don't guess.
 
 ## Agent skills
 
