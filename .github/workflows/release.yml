@@ -40,8 +40,10 @@ concurrency:
   group: release-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+# Read-only by default: the build job runs every dependency's build script.
+# Only the release job, which publishes, can write.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -55,11 +57,15 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       # Linking needs no help — syphon-core reassembles its bundled universal
       # framework in OUT_DIR and the build scripts find it there. This clone is
@@ -197,6 +203,16 @@ jobs:
           cp -P "$NDI_SDK_DIR"/lib/x86_64-linux-gnu/libndi.so* stage/
           tar -C stage -czf "out/kovvboj-linux-x86_64.tar.gz" .
 
+      # One CycloneDX SBOM for every platform's dependencies (--target all),
+      # from this checkout's Cargo.lock, attached to the release (DS-930 §2.3.6).
+      # The weekly advisories.yml audit keeps checking the same lockfile.
+      - name: SBOM (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo install cargo-cyclonedx --locked --version 0.5.10
+          cargo cyclonedx --all-features --target all --format json --spec-version 1.6 --override-filename kovvboj.cdx
+          mv kovvboj.cdx.json out/
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -220,7 +236,7 @@ jobs:
             -Out "out\$app-windows-x86_64.msi"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: kovvboj-${{ matrix.os }}
           path: out/*
@@ -230,14 +246,16 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           generate_release_notes: true
