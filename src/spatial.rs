@@ -253,8 +253,15 @@ pub fn prepare(
 ) {
     let config = &stage.spatial;
     let projectors = scene_projectors(stage);
-    if config.model_path != rt.loaded || projectors != rt.loaded_projectors {
-        load(rt, &config.model_path, projectors);
+    match reload(
+        &rt.loaded,
+        &rt.loaded_projectors,
+        &config.model_path,
+        &projectors,
+    ) {
+        Reload::None => {}
+        Reload::Rename if rename(rt, &projectors) => {}
+        Reload::Rename | Reload::Rebuild => load(rt, &config.model_path, projectors),
     }
     rt.active = rt.scene.is_some() && in_use(stage, rt.view_seen, Instant::now());
     let Some(scene) = rt.scene.as_mut() else {
@@ -301,6 +308,42 @@ pub fn prepare(
     if rt.active {
         scene.update(device, queue, show_time_seconds);
     }
+}
+
+/// What a change to the model or to the scene's projectors asks of it.
+#[derive(Debug, PartialEq)]
+enum Reload {
+    None,
+    /// The same projectors under new names, as when one is being renamed.
+    Rename,
+    /// A new model, or a projector added or removed.
+    Rebuild,
+}
+
+fn reload(loaded: &str, loaded_projectors: &[String], path: &str, projectors: &[String]) -> Reload {
+    if path != loaded || projectors.len() != loaded_projectors.len() {
+        Reload::Rebuild
+    } else if projectors == loaded_projectors {
+        Reload::None
+    } else {
+        Reload::Rename
+    }
+}
+
+/// Follow renamed projectors in the running scene, in place: no rebuild, so
+/// typing a name doesn't stall the outputs. `false` when there is no scene, or
+/// the names make a different set (two now share one) and it must rebuild.
+fn rename(rt: &mut SpatialRuntime, projectors: &[String]) -> bool {
+    let Some(scene) = rt.scene.as_mut() else {
+        return false;
+    };
+    let scene = scene.get_mut().unwrap_or_else(|e| e.into_inner());
+    if !scene.rename_projectors(projectors) {
+        return false;
+    }
+    rt.projectors = scene.projectors().map(str::to_owned).collect();
+    rt.loaded_projectors = projectors.to_vec();
+    true
 }
 
 /// The projectors in the scene: only those the Source names.
@@ -583,6 +626,29 @@ mod tests {
         // 170 RGBW pixels: 2 fit from ch 505, 128 fill U6, 40 end U7 at ch 160.
         let long = at(patch_rows(&[bar(170), bar(1)], (5, 505), 4));
         assert_eq!(long, [(5, 505), (7, 161)]);
+    }
+
+    /// Typing a projector's name changes the scene's projectors on every
+    /// keystroke. That is a rename, which the running scene follows in place;
+    /// only a new model or a projector added or removed rebuilds it (#50).
+    #[test]
+    fn renaming_a_projector_is_a_rename_not_a_rebuild() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let ab = names(&["A", "B"]);
+        assert_eq!(reload("rig.glb", &ab, "rig.glb", &ab), Reload::None);
+        assert_eq!(
+            reload("rig.glb", &ab, "rig.glb", &names(&["A", "Bx"])),
+            Reload::Rename
+        );
+        assert_eq!(
+            reload("rig.glb", &ab, "rig.glb", &names(&["A", "B", "C"])),
+            Reload::Rebuild
+        );
+        assert_eq!(
+            reload("rig.glb", &ab, "rig.glb", &names(&["A"])),
+            Reload::Rebuild
+        );
+        assert_eq!(reload("rig.glb", &ab, "set.glb", &ab), Reload::Rebuild);
     }
 
     /// The rig steps only while its view is on screen or an enabled device
