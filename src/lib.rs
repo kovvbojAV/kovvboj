@@ -4066,6 +4066,7 @@ impl EffectPlugin for KovvbojRootPlugin {
             device,
             queue,
             engine.show_time_seconds,
+            engine.get_param(crate::ui::MASTER_DIM).unwrap_or(1.0),
         );
 
         // Sync headless outputs: add any newly-enabled configs.
@@ -4437,11 +4438,6 @@ impl EffectPlugin for KovvbojRootPlugin {
                         let dim = mixer_guard.as_ref().map_or(1.0, |m| m.master_dim);
                         #[cfg(not(feature = "mixer"))]
                         let dim = 1.0;
-                        #[cfg(feature = "spatial")]
-                        let rig_dim = match crate::spatial::skips_master_dim(&state.stage) {
-                            true => dim,
-                            false => 1.0,
-                        };
 
                         for lo in state.stage.lighting_outputs.iter_mut() {
                             // Collect patch spans for overlap detection.
@@ -4533,6 +4529,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                                 })
                                 .collect();
                             sub.set_sampler_tile_sources(sampler_id, &tile_sources);
+                            let own: Vec<bool> = tile_sources.iter().map(Option::is_some).collect();
 
                             if let std::collections::hash_map::Entry::Vacant(slot) =
                                 state.lighting_senders.entry(sampler_id)
@@ -4559,14 +4556,8 @@ impl EffectPlugin for KovvbojRootPlugin {
                             }
 
                             if let Some((px, layout)) = sub.pixel_sampler_atlas(sampler_id) {
-                                let mut frame = dmx::build_dmx_frame(
-                                    lo,
-                                    &profiles,
-                                    px,
-                                    layout,
-                                    &state.stage.surfaces,
-                                    dim,
-                                );
+                                let mut frame =
+                                    dmx::build_dmx_frame(lo, &profiles, px, layout, &own, dim);
                                 // The LED map and the rig share this device's
                                 // stream: their channels go over the segments'.
                                 if lo.led_map
@@ -4581,7 +4572,8 @@ impl EffectPlugin for KovvbojRootPlugin {
                                         .find(|p| p.id == rig.profile)
                                         .or(profiles.first())
                                 {
-                                    let color = dmx::dimmed(&rig.color, rig_dim);
+                                    let factor = state.spatial.dim_factor(dim);
+                                    let color = dmx::dimmed(&rig.color, factor, lo.gamma);
                                     state
                                         .spatial
                                         .write_dmx(&mut frame, profile, lo.gamma, &color);

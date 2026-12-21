@@ -1,16 +1,18 @@
 //! A lighting output's DMX: the atlas its segments are sampled through, and
 //! the bytes each sampled pixel becomes.
 
-/// `color` with Master Dim applied, for pixels taken before the mixer dims
-/// the master: a deck's, a layer's or a layer surface's (#38). Through
-/// `brightness`, so it darkens every profile, not just one with a Dimmer
-/// channel.
+/// `color` scaled by `factor` of Master Dim, for pixels the mixer hasn't
+/// dimmed: a deck's, a layer's or the fallback's (#38). Through `brightness`,
+/// so it darkens every profile, not just one with a Dimmer channel. Raised to
+/// the output's `gamma`, as the mixer's dim of the master is before the
+/// gamma, so both follow the same curve.
 pub(crate) fn dimmed(
     color: &rustjay_lighting::SegmentColor,
-    dim: f32,
+    factor: f32,
+    gamma: f32,
 ) -> rustjay_lighting::SegmentColor {
     rustjay_lighting::SegmentColor {
-        brightness: color.brightness * dim.clamp(0.0, 1.0),
+        brightness: color.brightness * factor.max(0.0).powf(gamma),
         ..*color
     }
 }
@@ -73,11 +75,11 @@ pub(crate) fn build_dmx_frame(
     profiles: &[crate::stage::FixtureProfile],
     bgra: &[u8],
     layout: &rustjay_projection::AtlasLayout,
-    surfaces: &[crate::stage::KovvbojSurface],
+    own_source: &[bool],
     dim: f32,
 ) -> rustjay_lighting::DmxFrame {
     let mut frame = rustjay_lighting::DmxFrame::new();
-    for (tile, seg) in layout.tiles.iter().zip(output.segments.iter()) {
+    for (i, (tile, seg)) in layout.tiles.iter().zip(&output.segments).enumerate() {
         if !seg.enabled {
             continue;
         }
@@ -102,10 +104,13 @@ pub(crate) fn build_dmx_frame(
             seg.scan,
         );
 
-        // A segment on a layer's surface samples the layer, before the mixer
-        // dims the master, so Master Dim is applied here instead.
-        let skips_master = segment_channel(seg, surfaces).is_some();
-        let color = dimmed(&seg.color, if skips_master { dim } else { 1.0 });
+        // A segment that sampled its own layer, not the master, took it before
+        // the mixer's dim, so Master Dim is applied here instead.
+        let factor = match own_source.get(i) {
+            Some(true) => dim.clamp(0.0, 1.0),
+            _ => 1.0,
+        };
+        let color = dimmed(&seg.color, factor, output.gamma);
         let footprint = profile.footprint();
         let mut fixtures = Vec::with_capacity(pixels.len() * footprint);
         for pixel in pixels {
@@ -154,7 +159,7 @@ mod tests {
             &crate::stage::builtin_fixture_profiles(),
             &[0, 0, 255, 255],
             &layout,
-            &[],
+            &[false],
             1.0,
         );
         assert_eq!(
@@ -165,42 +170,37 @@ mod tests {
     }
 
     /// The bug (#38): Master Dim scales only what mixes into the master, so a
-    /// segment on a layer's surface, which samples the layer itself, stayed
-    /// lit at Dim 0. A segment on the master is dimmed once, by the mixer.
+    /// segment that samples a layer stayed lit at Dim 0. Its DMX is dimmed
+    /// instead, on the master's curve; a segment on the master is dimmed once,
+    /// by the mixer.
     #[test]
-    fn master_dim_reaches_a_segment_on_a_layer_surface_once() {
-        use crate::stage::{KovvbojSurface, LightingSegment, SurfaceSource};
-        let mut layer = KovvbojSurface::full_frame("Layer", "on-layer");
-        layer.source = SurfaceSource::Channel("l1".into());
-        let master = KovvbojSurface::full_frame("Master", "on-master");
-        let segment = |surface: &str, start_channel| LightingSegment {
+    fn master_dim_reaches_a_segment_on_its_own_layer_once() {
+        use crate::stage::LightingSegment;
+        let segment = |start_channel| LightingSegment {
             grid: [1, 1],
             start_universe: 0,
             start_channel,
-            source_surface: Some(surface.into()),
             ..Default::default()
         };
         let output = crate::stage::LightingOutput {
             output_type: crate::stage::OutputType::ArtNet,
-            segments: vec![segment("on-layer", 1), segment("on-master", 4)],
+            segments: vec![segment(1), segment(4)],
             ..Default::default()
         };
-        let layout = output_atlas_layout(&output, &[layer.clone(), master.clone()]);
-        let white = [255u8; 4].repeat((layout.size[0] * layout.size[1]) as usize);
-        let frame = build_dmx_frame(
-            &output,
-            &crate::stage::builtin_fixture_profiles(),
-            &white,
-            &layout,
-            &[layer, master],
-            0.0,
-        );
-        let universe = frame.get(0).expect("Art-Net universe 0");
-        assert_eq!(&universe[..3], &[0, 0, 0], "the layer's segment is dark");
-        assert_eq!(
-            &universe[3..6],
-            &[255, 255, 255],
-            "the master's is dimmed once"
-        );
+        let layout = output_atlas_layout(&output, &[]);
+        let send = |bgra: &[u8], dim| {
+            let px = bgra.repeat((layout.size[0] * layout.size[1]) as usize);
+            let profiles = crate::stage::builtin_fixture_profiles();
+            let frame = build_dmx_frame(&output, &profiles, &px, &layout, &[true, false], dim);
+            frame.get(0).expect("Art-Net universe 0")[..6].to_vec()
+        };
+        let white = send(&[255; 4], 0.0);
+        assert_eq!(&white[..3], &[0, 0, 0], "the layer's segment is dark");
+        assert_eq!(&white[3..], &[255, 255, 255], "the master's is dimmed once");
+        // At Dim 0.5 the layer's segment reads as the master's does, whose
+        // pixels the mixer halved before the output's gamma.
+        let half = send(&[255; 4], 0.5);
+        let mixed = send(&[128, 128, 128, 255], 1.0);
+        assert!(half[0].abs_diff(mixed[3]) <= 1, "{half:?} vs {mixed:?}");
     }
 }

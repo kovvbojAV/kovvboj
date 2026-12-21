@@ -1472,14 +1472,14 @@ impl KovvbojShell {
         // App-owned windows.
         #[cfg(feature = "webcam")]
         {
+            // A run only advances while it is drawn, so a hidden window would
+            // leave one LED lit: hiding it any way stops it, and it can't fold.
             egui::Window::new("Calibrate")
                 .open(&mut self.show_calibrate)
+                .collapsible(false)
                 .default_width(420.0)
                 .vscroll(true)
                 .show(&ctx, |ui| tab(&mut self.ledmap, ui, app_state, engine));
-            // A run only advances while it is drawn, so a hidden window would
-            // leave the camera open and one LED lit. Hiding it, by its close
-            // button or by View → Calibrate, is stopping (#37).
             if !self.show_calibrate {
                 self.ledmap.stop();
             }
