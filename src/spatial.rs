@@ -116,6 +116,12 @@ pub struct SpatialRuntime {
     /// Whether the rig steps and renders this frame. See [`in_use`]. Its DMX
     /// goes out regardless: held still, the probes hold the last look.
     active: bool,
+    /// Whether the picture bound is the master, which the mixer has dimmed.
+    from_master: bool,
+    /// The Master Dim already in the look the probes hold: the dim it was
+    /// sampled at from the master, or none (1) from a deck, a layer or the
+    /// generated fallback. See [`SpatialRuntime::dim_factor`].
+    look_dim: Option<f32>,
 }
 
 /// How long the 3D view counts as on screen after it was last drawn. The UI
@@ -150,6 +156,18 @@ impl SpatialRuntime {
             self.registered = true;
         }
         self.view_id = host.registered_textures.get(&VIEW_KEY).copied();
+    }
+
+    /// What to scale the rig's DMX by for Master Dim `dim`: the part of it
+    /// not already in the look it holds (#38). The mixer dims the master, but
+    /// not a deck, a layer or the fallback, and a held look (bypassed, or
+    /// resting) keeps the dim it was sampled at, whatever the source is now.
+    pub fn dim_factor(&self, dim: f32) -> f32 {
+        match self.look_dim {
+            Some(baked) if baked > 0.0 => dim.max(0.0) / baked,
+            // Sampled at Dim 0 the look is black; no factor brings it back.
+            _ => 0.0,
+        }
     }
 
     /// The channels the rig takes at its current patch, for a lighting
@@ -250,6 +268,7 @@ pub fn prepare(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     show_time_seconds: f64,
+    dim: f32,
 ) {
     let config = &stage.spatial;
     let projectors = scene_projectors(stage);
@@ -308,6 +327,7 @@ pub fn prepare(
     }
     for _ in 0..updates(loaded, rt.active) {
         scene.update(device, queue, show_time_seconds);
+        rt.look_dim = Some(if rt.from_master { dim } else { 1.0 });
     }
 }
 
@@ -525,6 +545,7 @@ pub fn render(
         projectors,
         pictures,
         sampler,
+        from_master,
         ..
     } = rt;
     let Some(scene) = scene.as_mut() else {
@@ -548,6 +569,10 @@ pub fn render(
         SpatialSource::Projectors => (None, FULL_CROP),
     };
     let use_projectors = config.source == SpatialSource::Projectors;
+    // ponytail: projectors count as the master, as a projector showing a layer
+    // surface isn't dimmed yet (#60).
+    *from_master = use_projectors
+        || (source.zip(mixer.master_output())).is_some_and(|(s, m)| std::ptr::eq(s, m));
     scene.use_projectors(use_projectors);
     let sampler = sampler.get_or_insert_with(|| {
         device.create_sampler(&wgpu::SamplerDescriptor {
@@ -631,6 +656,39 @@ mod tests {
         assert_eq!(updates(true, true), updates(true, false));
         assert_eq!(updates(false, true), 1);
         assert_eq!(updates(false, false), 0, "at rest, it rests");
+    }
+
+    /// The bug (#38): Master Dim scales only what mixes into the master, so a
+    /// rig on a deck, a layer or the fallback stayed lit at Dim 0. Its DMX is
+    /// now scaled by the dim not already in its look, so a held look (the rig
+    /// bypassed) follows Dim too, and nothing is dimmed twice.
+    #[test]
+    fn master_dim_reaches_a_rig_once_whatever_it_holds() {
+        let held = |look_dim| SpatialRuntime {
+            look_dim,
+            ..Default::default()
+        };
+        // A layer's look has no dim in it: Dim 0 is dark, Dim 1 as it is.
+        assert_eq!(held(Some(1.0)).dim_factor(0.0), 0.0);
+        assert_eq!(held(Some(1.0)).dim_factor(1.0), 1.0);
+        // The master's, sampled at Dim 0.5, isn't dimmed again at 0.5…
+        assert_eq!(held(Some(0.5)).dim_factor(0.5), 1.0);
+        // …and held there (bypassed) it still goes dark at Dim 0.
+        assert_eq!(held(Some(0.5)).dim_factor(0.0), 0.0);
+        // Sampled at Dim 0 it's black, and nothing has been sampled yet.
+        assert_eq!(held(Some(0.0)).dim_factor(1.0), 0.0);
+        assert_eq!(held(None).dim_factor(1.0), 0.0);
+        // At Dim 0, every light channel of every profile is dark.
+        let color = crate::dmx::dimmed(&SegmentColor::default(), 0.0, 2.2);
+        for profile in crate::stage::builtin_fixture_profiles() {
+            let bytes = rustjay_lighting::color_pipeline([255; 4], 2.2, &color, &profile);
+            for (role, byte) in profile.channels.iter().zip(bytes) {
+                use rustjay_lighting::ChannelRole::*;
+                if matches!(role, Red | Green | Blue | White) {
+                    assert_eq!(byte, 0, "{} {role:?}", profile.name);
+                }
+            }
+        }
     }
 
     /// Bars pack back to back and never split while they fit in a universe;
