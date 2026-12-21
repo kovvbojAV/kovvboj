@@ -3009,67 +3009,58 @@ impl EffectPlugin for KovvbojRootPlugin {
             // First-frame workspace load: the stage (scene is loaded in `init`).
             #[cfg(feature = "projection")]
             {
-                let stage_path = state.workspace.stage_path();
-                if stage_path.exists() {
-                    match state.workspace.load_stage() {
-                        Ok(loaded_stage) => {
-                            // Preserve runtime sync handles so projector stages stay connected.
-                            let source_syncs = std::mem::take(&mut state.stage.source_syncs);
-                            let rotation_syncs = std::mem::take(&mut state.stage.rotation_syncs);
-                            log::info!(
-                                "[Prepare] before load: old source={}, rotation={}",
-                                source_syncs.len(),
-                                rotation_syncs.len()
-                            );
+                let (loaded, notice) = state.workspace.load_stage_or_backup();
+                state
+                    .pending_notices
+                    .extend(notice.map(|n| (n, rustjay_core::NotificationLevel::Warning)));
+                if let Some(loaded_stage) = loaded {
+                    // Preserve runtime sync handles so projector stages stay connected.
+                    let source_syncs = std::mem::take(&mut state.stage.source_syncs);
+                    let rotation_syncs = std::mem::take(&mut state.stage.rotation_syncs);
+                    log::info!(
+                        "[Prepare] before load: old source={}, rotation={}",
+                        source_syncs.len(),
+                        rotation_syncs.len()
+                    );
 
-                            state.stage = loaded_stage;
-                            state.stage.ensure_builtin_fixture_profiles();
-                            log::info!(
-                                "[Prepare] loaded stage: {} projectors, {} surfaces, {} fixture profiles",
-                                state.stage.projectors.len(),
-                                state.stage.surfaces.len(),
-                                state.stage.fixture_profiles.len()
-                            );
+                    state.stage = loaded_stage;
+                    state.stage.ensure_builtin_fixture_profiles();
+                    log::info!(
+                        "[Prepare] loaded stage: {} projectors, {} surfaces, {} fixture profiles",
+                        state.stage.projectors.len(),
+                        state.stage.surfaces.len(),
+                        state.stage.fixture_profiles.len()
+                    );
 
-                            // Restore runtime syncs.
-                            state.stage.source_syncs = source_syncs;
-                            state.stage.rotation_syncs = rotation_syncs;
-                            self.ensure_source_syncs(state.stage.projectors.len());
-                            state.stage.source_syncs = self.source_syncs.lock().unwrap().clone();
-                            self.ensure_rotation_syncs(state.stage.projectors.len());
-                            state.stage.rotation_syncs =
-                                self.rotation_syncs.lock().unwrap().clone();
-                            log::info!(
-                                "[Prepare] after sync injection: source={}, rotation={}",
-                                state.stage.source_syncs.len(),
-                                state.stage.rotation_syncs.len()
-                            );
-                            state.stage.dome_sync = Some(self.dome_sync.clone());
-                            state.stage.edge_blend_sync = Some(self.edge_blend_sync.clone());
-                            state.stage.publish_warp();
-                            // Dome/edge-blend runtime state lives in the Sync structs and is
-                            // not serialized, so publish defaults here — ephemeral by design.
-                            state.stage.publish_dome(
-                                false,
-                                rustjay_projection::DomemasterConfig::default(),
-                                [0.0; 3],
-                            );
-                            state
-                                .stage
-                                .publish_edge_blend(rustjay_projection::EdgeBlendConfig::default());
-                            log::info!(
-                                "[Workspace] loaded stage with {} surfaces",
-                                state.stage.surfaces.len()
-                            );
-                        }
-                        Err(e) => {
-                            log::warn!("[Workspace] failed to load stage: {}", e);
-                            log::info!(
-                                "[Prepare] fallback stage: {} projectors",
-                                state.stage.projectors.len()
-                            );
-                        }
-                    }
+                    // Restore runtime syncs.
+                    state.stage.source_syncs = source_syncs;
+                    state.stage.rotation_syncs = rotation_syncs;
+                    self.ensure_source_syncs(state.stage.projectors.len());
+                    state.stage.source_syncs = self.source_syncs.lock().unwrap().clone();
+                    self.ensure_rotation_syncs(state.stage.projectors.len());
+                    state.stage.rotation_syncs = self.rotation_syncs.lock().unwrap().clone();
+                    log::info!(
+                        "[Prepare] after sync injection: source={}, rotation={}",
+                        state.stage.source_syncs.len(),
+                        state.stage.rotation_syncs.len()
+                    );
+                    state.stage.dome_sync = Some(self.dome_sync.clone());
+                    state.stage.edge_blend_sync = Some(self.edge_blend_sync.clone());
+                    state.stage.publish_warp();
+                    // Dome/edge-blend runtime state lives in the Sync structs and is
+                    // not serialized, so publish defaults here — ephemeral by design.
+                    state.stage.publish_dome(
+                        false,
+                        rustjay_projection::DomemasterConfig::default(),
+                        [0.0; 3],
+                    );
+                    state
+                        .stage
+                        .publish_edge_blend(rustjay_projection::EdgeBlendConfig::default());
+                    log::info!(
+                        "[Workspace] loaded stage with {} surfaces",
+                        state.stage.surfaces.len()
+                    );
                 }
             }
         }

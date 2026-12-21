@@ -437,6 +437,21 @@ impl Workspace {
         Ok(stage)
     }
 
+    /// The stage, if there is one that loads, and a notice for the user.
+    #[cfg(feature = "projection")]
+    pub fn load_stage_or_backup(&self) -> (Option<crate::stage::KovvbojStage>, Option<String>) {
+        if !self.stage_path().exists() {
+            return (None, None);
+        }
+        match self.load_stage() {
+            Ok(stage) => (Some(stage), None),
+            Err(e) => {
+                log::warn!("[Workspace] failed to load stage: {e}");
+                (None, None)
+            }
+        }
+    }
+
     pub fn exists(&self) -> bool {
         self.scene_path().exists()
     }
