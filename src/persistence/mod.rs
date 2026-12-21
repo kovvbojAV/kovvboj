@@ -402,13 +402,19 @@ impl Workspace {
     /// For a scene this build is about to replace: the auto-save would
     /// otherwise overwrite the only copy of it thirty seconds after launch.
     pub fn backup_scene(&self) -> std::io::Result<PathBuf> {
+        self.backup(&self.scene_path())
+    }
+
+    /// Copy a workspace file to `<name>.bak-<unix time>` beside it.
+    fn backup(&self, path: &Path) -> std::io::Result<PathBuf> {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let bak = self.dir.join(format!("scene.json.bak-{ts}"));
-        std::fs::copy(self.scene_path(), &bak)?;
-        log::warn!("[Workspace] kept a copy of the scene at {}", bak.display());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let bak = self.dir.join(format!("{name}.bak-{ts}"));
+        std::fs::copy(path, &bak)?;
+        log::warn!("[Workspace] kept a copy of {name} at {}", bak.display());
         Ok(bak)
     }
 
@@ -438,6 +444,9 @@ impl Workspace {
     }
 
     /// The stage, if there is one that loads, and a notice for the user.
+    ///
+    /// A `stage.json` that can't be read is copied aside first: the auto-save
+    /// writes the live stage over it within a second of the set opening.
     #[cfg(feature = "projection")]
     pub fn load_stage_or_backup(&self) -> (Option<crate::stage::KovvbojStage>, Option<String>) {
         if !self.stage_path().exists() {
@@ -447,7 +456,18 @@ impl Workspace {
             Ok(stage) => (Some(stage), None),
             Err(e) => {
                 log::warn!("[Workspace] failed to load stage: {e}");
-                (None, None)
+                let path = self.stage_path();
+                let kept = match self.backup(&path) {
+                    Ok(bak) => format!("a copy was kept at {}", bak.display()),
+                    Err(b) => {
+                        format!("and could NOT be backed up ({b}) — the auto-save will replace it")
+                    }
+                };
+                let notice = format!(
+                    "{} could not be read: {e}. The current stage stays in use; {kept}.",
+                    path.display()
+                );
+                (None, Some(notice))
             }
         }
     }
@@ -658,6 +678,67 @@ mod tests {
         promote(&mut list, Path::new("/sets/5"));
         assert_eq!(list[0], PathBuf::from("/sets/5"));
         assert_eq!(list.iter().filter(|p| p.ends_with("5")).count(), 1);
+    }
+}
+
+#[cfg(all(test, feature = "projection"))]
+mod stage_tests {
+    use super::*;
+
+    /// The bug (#33): a `stage.json` that no longer parsed was only logged,
+    /// and the first auto-save wrote the live stage over it. Now it is copied
+    /// aside first and the notice says where.
+    #[test]
+    fn an_unreadable_stage_is_kept_before_the_auto_save_replaces_it() {
+        let dir = std::env::temp_dir().join(format!("kv-stage-bak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ws = Workspace::new(&dir);
+        let copies = || -> Vec<PathBuf> {
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.to_string_lossy().contains("stage.json.bak-"))
+                .collect()
+        };
+
+        // Nothing there: nothing to say, nothing copied.
+        let (stage, notice) = ws.load_stage_or_backup();
+        assert!(stage.is_none() && notice.is_none());
+
+        // What the app writes after `inf` is typed into a nudge (#35): the
+        // offset is saved as null, which no longer loads.
+        let mut stage = crate::stage::KovvbojStage::default();
+        stage.spatial.projectors.insert(
+            "Projector".into(),
+            crate::stage::ProjectorNudge {
+                offset: [f32::INFINITY, 0.0, 0.0],
+                ..Default::default()
+            },
+        );
+        ws.save_stage(&stage).unwrap();
+        let unreadable = std::fs::read_to_string(ws.stage_path()).unwrap();
+        assert!(unreadable.contains("null"), "{unreadable}");
+
+        let (stage, notice) = ws.load_stage_or_backup();
+        assert!(stage.is_none());
+        let kept = copies();
+        assert_eq!(kept.len(), 1, "one copy: {kept:?}");
+        let notice = notice.expect("a notice");
+        assert!(notice.contains(&kept[0].display().to_string()), "{notice}");
+
+        // The auto-save then writes the live stage; the copy keeps the user's.
+        ws.save_stage(&crate::stage::KovvbojStage::default())
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), unreadable);
+
+        // A stage that loads is left alone: no copy, no notice.
+        std::fs::remove_file(&kept[0]).unwrap();
+        let (stage, notice) = ws.load_stage_or_backup();
+        assert!(stage.is_some() && notice.is_none());
+        assert!(copies().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
