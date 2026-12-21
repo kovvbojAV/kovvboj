@@ -922,7 +922,7 @@ impl KovvbojShell {
 
                         ui.separator();
                         if ui
-                            .add(egui::Button::new("Save Workspace").shortcut_text("⌘S"))
+                            .add(egui::Button::new("Save Workspace").shortcut_text(ui.ctx().format_shortcut(&keys::SAVE)))
                             .clicked()
                             && let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>()
                         {
@@ -979,7 +979,7 @@ impl KovvbojShell {
                             .map(|s| (!s.undo_stack.is_empty(), !s.redo_stack.is_empty()))
                             .unwrap_or((false, false));
                         if ui
-                            .add_enabled(can_undo, egui::Button::new("Undo").shortcut_text("⌘Z"))
+                            .add_enabled(can_undo, egui::Button::new("Undo").shortcut_text(ui.ctx().format_shortcut(&keys::UNDO)))
                             .clicked()
                             && let Some(state) =
                                 app_state.downcast_mut::<crate::KovvbojAppState>()
@@ -987,7 +987,7 @@ impl KovvbojShell {
                             state.undo();
                         }
                         if ui
-                            .add_enabled(can_redo, egui::Button::new("Redo").shortcut_text("⇧⌘Z"))
+                            .add_enabled(can_redo, egui::Button::new("Redo").shortcut_text(ui.ctx().format_shortcut(&keys::REDO)))
                             .clicked()
                             && let Some(state) =
                                 app_state.downcast_mut::<crate::KovvbojAppState>()
@@ -1763,7 +1763,7 @@ impl KovvbojShell {
                         .unwrap_or(1.0);
                     if ui
                         .button(egui::RichText::new("TAKE").strong())
-                        .on_hover_text("Crossfade to the other deck (⌘T)")
+                        .on_hover_text(keys::take_hint(ui.ctx()))
                         .clicked()
                         && let Ok(mut m) = state.mixer.lock()
                     {

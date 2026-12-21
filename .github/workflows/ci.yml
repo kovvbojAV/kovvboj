@@ -13,9 +13,12 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   gates:
-    uses: BlueJayLouche/rustjay-engine/.github/workflows/rust-gates.yml@9ee48f59d2d0c37e884ff61829bf55e2e49325a1
+    uses: BlueJayLouche/rustjay-engine/.github/workflows/rust-gates.yml@9cde582830172f27bb717902f7e147a1330b01e3
     with:
       # alsa (cpal) and the v4l/udev webcam path (nokhwa); mesa-vulkan-drivers
       # gives wgpu a software (lavapipe) adapter for the kittest snapshots.
@@ -29,7 +32,9 @@ jobs:
     name: Maintainer checks (Linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       # The build's packages, plus a display (Xvfb) and what winit loads for
       # it, lavapipe for wgpu, and ffmpeg, which REC runs.
       - name: System packages
@@ -38,14 +43,16 @@ jobs:
           sudo apt-get install -y libasound2-dev libudev-dev pkg-config clang ninja-build \
             mesa-vulkan-drivers libvulkan1 xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 \
             libxi6 libx11-xcb1 ffmpeg
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo xtask maintainer --ci
       - name: Upload screenshots and the app log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: maintainer
           path: |

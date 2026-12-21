@@ -16,9 +16,11 @@ fn main() -> ExitCode {
         Some("gates") => gates(&root),
         Some("credits") => credits(&root),
         Some("file-size") => file_size(&root),
+        Some("ui-literals") => ui_literals(&root),
+        Some("reachability") => reachability(&root),
         Some("maintainer") => maintainer::run(&root, std::env::args().any(|a| a == "--ci")),
         _ => Err(
-            "usage: cargo xtask <gates | credits | file-size | maintainer [--ci]>\n\
+            "usage: cargo xtask <gates | credits | file-size | ui-literals | reachability | maintainer [--ci]>\n\
                   gates runs everything CI requires, for this OS; maintainer drives the\n\
                   real app (see CONTRIBUTING.md)"
                 .into(),
@@ -101,7 +103,12 @@ fn gate_list() -> Vec<(&'static str, Vec<&'static str>)> {
 
 fn gates(root: &Path) -> Result<(), String> {
     println!("gates: root {}", root.display());
-    let own: [(&str, Check); 2] = [("credits", credits), ("file-size", file_size)];
+    let own: [(&str, Check); 4] = [
+        ("credits", credits),
+        ("file-size", file_size),
+        ("ui-literals", ui_literals),
+        ("reachability", reachability),
+    ];
     let mut passed = Vec::new();
     for (name, check) in own {
         println!("\n== {name}");
@@ -219,6 +226,181 @@ fn file_size(root: &Path) -> Result<(), String> {
     finish("file-size", files.len(), problems)
 }
 
+/// Literal colours and glyph labels in shipped UI code, per file:
+/// `(path, colours, glyphs)`. The palette is swappable at run time, so a
+/// literal colour ignores the preset the user picked; a glyph typed as text
+/// ("+ Add", "×", "▶") is an icon a screen reader can't name (`src/ui/icons.rs`).
+/// Each row is the count when the gate landed: it may only shrink, a file not
+/// listed may have none, and a file that drops below its row lowers it.
+// ponytail: counts, not positions, so swapping one literal for another passes;
+// list the literals themselves if that ever matters.
+const UI_LITERALS: &[(&str, usize, usize)] = &[
+    ("src/lib.rs", 0, 1),
+    ("src/shell.rs", 2, 0),
+    ("src/splash.rs", 2, 0),
+    ("src/ui/egui_impl/spatial.rs", 2, 0),
+    ("src/ui/laser_tab.rs", 9, 0),
+    ("src/ui/ledmap_tab.rs", 1, 0),
+    ("src/ui/mod.rs", 50, 21),
+];
+
+/// Text that stands in for an icon: the glyph alone, or leading a label.
+const GLYPHS: [&str; 17] = [
+    "+", "×", "✕", "✓", "✔", "▾", "▸", "▼", "▶", "▲", "⋯", "⋮", "−", "⌄", "›", "‹", "⚠",
+];
+
+fn ui_literals(root: &Path) -> Result<(), String> {
+    let files = tracked(root, &["src/*.rs"])?;
+    let mut problems = Vec::new();
+    for path in &files {
+        let src = std::fs::read_to_string(root.join(path)).unwrap_or_default();
+        let found = count_ui_literals(&src);
+        let row = UI_LITERALS.iter().find(|r| r.0 == path);
+        let allowed = row.map_or((0, 0), |r| (r.1, r.2));
+        if found.0 > allowed.0 {
+            problems.push(format!(
+                "{path}: {} literal colour(s), over its {}: paint with a `colors::*` role",
+                found.0, allowed.0
+            ));
+        }
+        if found.1 > allowed.1 {
+            problems.push(format!(
+                "{path}: {} glyph label(s), over its {}: draw an `Icon`",
+                found.1, allowed.1
+            ));
+        }
+        if row.is_some() && found != allowed && found.0 <= allowed.0 && found.1 <= allowed.1 {
+            problems.push(format!(
+                "{path}: now {found:?}, under its row {allowed:?}: lower the row (remove it at (0, 0))"
+            ));
+        }
+    }
+    for (path, ..) in UI_LITERALS {
+        if !files.iter().any(|f| f == path) {
+            problems.push(format!("{path}: gone: remove its row"));
+        }
+    }
+    finish("ui-literals", files.len(), problems)
+}
+
+/// `(literal colours, glyph labels)` in one file's shipped code.
+fn count_ui_literals(src: &str) -> (usize, usize) {
+    let mut found = (0, 0);
+    for line in shipped(src).lines() {
+        if line.trim_start().starts_with("//") {
+            continue;
+        }
+        found.0 += line
+            .match_indices("Color32::")
+            .filter(|(i, m)| {
+                let rest = &line[i + m.len()..];
+                rest.starts_with("from_")
+                    || (rest.starts_with(|c: char| c.is_ascii_uppercase())
+                        && !rest.starts_with("TRANSPARENT"))
+            })
+            .count();
+        for g in GLYPHS {
+            found.1 += line.matches(&format!("\"{g}\"")).count();
+            found.1 += line.matches(&format!("\"{g} ")).count();
+        }
+    }
+    found
+}
+
+/// A file's shipped code.
+// ponytail: what precedes the first `#[cfg(test)]`; a test module in the
+// middle of a file would be counted with it.
+fn shipped(src: &str) -> &str {
+    src.split("#[cfg(test)]").next().unwrap_or_default()
+}
+
+/// Every command the API and MCP accept (`AppCommand`) is one a person can do
+/// in the UI too. A row names the sink both paths share, which shipped UI code
+/// must use; a command with no UI surface is in `API_ONLY` with its reason.
+/// The variants are read from the enum, so a new one with no row fails.
+// ponytail: proves the UI names the shared sink, not that a control reaches
+// it; drive each command through the kittest harness if that ever matters.
+const REACHED: &[(&str, &str)] = &[
+    ("AddLayer", "pending_layers.push("),
+    ("AddEffect", "pending_effects.push("),
+    ("RemoveLayer", "PendingRemoval {"),
+    ("ConfigureArtNet", "OutputType::ArtNet"),
+    ("SaveShow", "save_workspace()"),
+    ("Record", "remote::set_recording("),
+    ("RecordHeadless", "rec_button(ui, &mut hl.recording)"),
+    ("ShowView", "self.mode = mode"),
+];
+
+/// Commands with no UI surface, and why.
+const API_ONLY: &[(&str, &str)] = &[(
+    "Screenshot",
+    "the maintainer harness's and the guide's PNGs of the control window; \
+     a person uses the OS's screenshot",
+)];
+
+fn reachability(root: &Path) -> Result<(), String> {
+    let api = std::fs::read_to_string(root.join("src/api_state.rs"))
+        .map_err(|e| format!("src/api_state.rs: {e}"))?;
+    let commands = enum_variants(&api, "AppCommand");
+    // shell/remote.rs is the API's own way into the shell, not UI.
+    let ui: String = tracked(root, &["src/ui/*.rs", "src/shell.rs", "src/shell/*.rs"])?
+        .iter()
+        .filter(|p| *p != "src/shell/remote.rs")
+        .map(|p| shipped(&std::fs::read_to_string(root.join(p)).unwrap_or_default()).to_owned())
+        .collect();
+    let mut problems = Vec::new();
+    if commands.len() < 9 || !commands.contains(&"AddLayer") {
+        problems.push(format!(
+            "src/api_state.rs: read only {commands:?} from `enum AppCommand`: fix the scan"
+        ));
+    }
+    for c in &commands {
+        let reached = REACHED.iter().any(|r| r.0 == *c);
+        match (reached, API_ONLY.iter().any(|r| r.0 == *c)) {
+            (false, false) => problems.push(format!(
+                "{c}: the API takes it but the UI has no row: give it a UI surface and a \
+                 REACHED row, or an API_ONLY row with the reason"
+            )),
+            (true, true) => problems.push(format!("{c}: in both REACHED and API_ONLY")),
+            _ => {}
+        }
+    }
+    for (c, sink) in REACHED {
+        if !commands.contains(c) {
+            problems.push(format!("{c}: no longer a command: remove its row"));
+        } else if !ui.contains(sink) {
+            problems.push(format!(
+                "{c}: the UI no longer uses `{sink}`: fix the UI or the row"
+            ));
+        }
+    }
+    for (c, _) in API_ONLY {
+        if !commands.contains(c) {
+            problems.push(format!("{c}: no longer a command: remove its row"));
+        }
+    }
+    finish_counting("reachability", commands.len(), "commands", problems)
+}
+
+/// The variant names of `enum <name>` in `src`, read at its 4-space indent.
+fn enum_variants<'a>(src: &'a str, name: &str) -> Vec<&'a str> {
+    let head = format!("pub enum {name} {{");
+    let Some(start) = src.find(&head) else {
+        return Vec::new();
+    };
+    src[start + head.len()..]
+        .lines()
+        .take_while(|l| *l != "}")
+        .filter_map(|l| l.strip_prefix("    "))
+        .filter(|l| l.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(|l| {
+            l.split(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .unwrap_or(l)
+        })
+        .collect()
+}
+
 /// Runs cargo in the checkout; Err if it fails.
 fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -234,8 +416,17 @@ fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 fn finish(gate: &str, checked: usize, problems: Vec<String>) -> Result<(), String> {
+    finish_counting(gate, checked, "files", problems)
+}
+
+fn finish_counting(
+    gate: &str,
+    checked: usize,
+    what: &str,
+    problems: Vec<String>,
+) -> Result<(), String> {
     if problems.is_empty() {
-        println!("{gate}: {checked} files, ok");
+        println!("{gate}: {checked} {what}, ok");
         return Ok(());
     }
     for p in &problems {
@@ -266,7 +457,29 @@ fn tracked(root: &Path, pathspecs: &[&str]) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::credited;
+    use super::{count_ui_literals, credited, enum_variants};
+
+    #[test]
+    fn reads_variants_at_the_enum_indent() {
+        let src = "pub enum Other {\n    Nope,\n}\npub enum Cmd {\n    /// Doc.\n    \
+                   #[cfg(x)]\n    Add {\n        Field: u8,\n    },\n    Save,\n    View(u8),\n}\n";
+        assert_eq!(enum_variants(src, "Cmd"), ["Add", "Save", "View"]);
+        assert!(enum_variants(src, "Missing").is_empty());
+    }
+
+    #[test]
+    fn counts_literal_colours_and_glyph_labels_in_shipped_code() {
+        let src = r#"
+let a = egui::Color32::from_rgb(1, 2, 3);
+let b = [Color32::WHITE, Color32::TRANSPARENT];
+fn ink() -> Color32 { colors::ink() }
+// Color32::RED in a comment
+ui.button("+ Add"); ui.button("×"); ui.label("a + b"); ui.label("1920×1080");
+#[cfg(test)]
+mod tests { const C: Color32 = Color32::BLACK; fn t() { ui.button("▶"); } }
+"#;
+        assert_eq!(count_ui_literals(src), (2, 2));
+    }
 
     #[test]
     fn reads_shader_rows_from_the_credits_doc() {
