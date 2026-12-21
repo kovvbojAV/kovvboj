@@ -409,6 +409,20 @@ fn load(rt: &mut SpatialRuntime, path: &str, projectors: Vec<String>) {
     }
 }
 
+/// Whether the rig's source is taken before the mixer dims the master: a deck,
+/// a layer, or a surface on a layer. Its DMX is then dimmed on the way out
+/// (#38), as `render` binds it below.
+pub fn skips_master_dim(stage: &KovvbojStage) -> bool {
+    match &stage.spatial.source {
+        SpatialSource::Deck(_) | SpatialSource::Layer(_) => true,
+        SpatialSource::Surface(uuid) => stage
+            .surfaces
+            .iter()
+            .any(|s| &s.uuid == uuid && matches!(s.source, SurfaceSource::Channel(_))),
+        SpatialSource::Master | SpatialSource::Projectors => false,
+    }
+}
+
 /// What a STAGE surface shows: its layer, or else the master (Master,
 /// Domemaster and, for now, Deck show the master, as on STAGE).
 fn surface_texture<'m>(
@@ -602,6 +616,47 @@ pub const VIEW_ASPECT: f32 = VIEW[0] as f32 / VIEW[1] as f32;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bug (#38): Master Dim scales only what mixes into the master, so a
+    /// rig on a deck, a layer or a layer's surface stayed lit at Dim 0. Its
+    /// DMX is now dimmed on the way out; a rig on the master isn't dimmed
+    /// twice. (`write_dmx` itself needs a scene no test can build: #322.)
+    #[test]
+    fn master_dim_reaches_a_rig_that_skips_the_master() {
+        use rustjay_lighting::ChannelRole;
+        let mut stage = KovvbojStage::default();
+        let mut layer = crate::stage::KovvbojSurface::full_frame("L", "on-layer");
+        layer.source = SurfaceSource::Channel("l1".into());
+        let master = crate::stage::KovvbojSurface::full_frame("M", "on-master");
+        stage.surfaces = vec![layer, master];
+        for (source, skips) in [
+            (SpatialSource::Master, false),
+            (SpatialSource::Projectors, false),
+            (SpatialSource::Deck(0), true),
+            (SpatialSource::Layer("l1".into()), true),
+            (SpatialSource::Surface("on-layer".into()), true),
+            (SpatialSource::Surface("on-master".into()), false),
+        ] {
+            stage.spatial.source = source.clone();
+            assert_eq!(skips_master_dim(&stage), skips, "{source:?}");
+        }
+        // At Dim 0, every light channel of every profile is dark.
+        let color = crate::dmx::dimmed(&SegmentColor::default(), 0.0);
+        for profile in crate::stage::builtin_fixture_profiles() {
+            let bytes = rustjay_lighting::color_pipeline([255; 4], 1.0, &color, &profile);
+            for (role, byte) in profile.channels.iter().zip(bytes) {
+                if matches!(
+                    role,
+                    ChannelRole::Red | ChannelRole::Green | ChannelRole::Blue
+                ) || matches!(
+                    role,
+                    ChannelRole::White | ChannelRole::Amber | ChannelRole::Uv
+                ) {
+                    assert_eq!(byte, 0, "{} {role:?}", profile.name);
+                }
+            }
+        }
+    }
 
     /// Bars pack back to back and never split while they fit in a universe;
     /// a bar longer than a universe starts where its first pixel fits and

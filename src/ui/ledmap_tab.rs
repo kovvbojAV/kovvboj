@@ -19,7 +19,7 @@ use rustjay_lighting::{Dest, DmxSender, SacnTransport};
 /// stays `Send + Sync` (the webcam `Receiver` is `!Sync` on its own).
 struct Run {
     dmx: DmxSender,
-    _cam: WebcamCapture, // kept alive; dropping it stops capture
+    _cam: Option<WebcamCapture>, // kept alive; dropping it stops capture
     rx: Receiver<WebcamFrame>,
     session: CalibrationSession,
 }
@@ -110,12 +110,35 @@ impl LedMapTab {
         let session = CalibrationSession::with_background_subtraction(cal, self.hold_frames);
         *self.run.lock().unwrap() = Some(Run {
             dmx,
-            _cam: cam,
+            _cam: Some(cam),
             rx,
             session,
         });
         self.saved_path = None;
         self.status = "Calibrating…".into();
+    }
+
+    /// A run with no camera that sends nowhere, for tests of what stops it.
+    #[cfg(all(test, feature = "projection"))]
+    pub(crate) fn start_offline(&mut self) {
+        struct Nowhere;
+        impl rustjay_lighting::DmxTransport for Nowhere {
+            fn send(&mut self, _: &rustjay_lighting::DmxFrame) {}
+        }
+        let cal = SequentialCalibrator::new(
+            self.led_count,
+            self.order.clone(),
+            self.start_universe,
+            self.start_channel,
+            self.on_level,
+            self.threshold,
+        );
+        *self.run.lock().unwrap() = Some(Run {
+            dmx: DmxSender::spawn(Box::new(Nowhere), 44.0),
+            _cam: None,
+            rx: std::sync::mpsc::channel().1,
+            session: CalibrationSession::with_background_subtraction(cal, self.hold_frames),
+        });
     }
 
     /// The universes a running calibration flashes; empty when idle.
