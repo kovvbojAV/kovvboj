@@ -45,13 +45,31 @@ impl NdiSource {
         }
     }
 
-    /// Texels across, for the frame layout in use. Packed 4:2:2 rides in a
-    /// half-width RGBA texture: one texel carries two pixels.
+    /// Texels across, for the frame layout in use.
     fn texel_width(&self) -> u32 {
-        match self.layout {
-            rustjay_io::NdiPixelLayout::Uyvy => self.width.div_ceil(2),
-            rustjay_io::NdiPixelLayout::Bgra => self.width,
+        texels(self.layout, self.width)
+    }
+
+    /// A frame past this GPU's texture limit isn't uploaded, and the layer
+    /// shows nothing (#47). Said once a size: not again when a sender flips
+    /// between a layout that fits and one that doesn't.
+    fn refuse(&mut self, engine: &EngineState, max: u32, frame: (u32, u32), layout: NdiLayout) {
+        if self.refused != Some(frame) {
+            self.refused = Some(frame);
+            let why = format!(
+                "NDI {}: its {}×{} frames don't fit this GPU's {max} px texture limit",
+                self.source_name, frame.0, frame.1
+            );
+            log::error!("[NdiSource] {why}");
+            engine.notify(
+                why,
+                rustjay_core::NotificationLevel::Error,
+                std::time::Duration::from_secs(8),
+            );
         }
+        // Staging is offered for what's arriving, so in this frame's layout.
+        self.layout = layout;
+        (self.texture, self.view) = (None, None);
     }
 
     fn ensure_texture(
@@ -136,51 +154,15 @@ impl EffectInstance for NdiSource {
         }
 
         if let Some(frame) = self.receiver.get_latest_frame() {
-            // A frame is its sender's size. One past this GPU's texture limit
-            // would be a validation panic on the render thread (#47): it's
-            // refused, the layer shows nothing, and the notice says so once.
-            let texels = match frame.layout {
-                rustjay_io::NdiPixelLayout::Uyvy => frame.width.div_ceil(2),
-                rustjay_io::NdiPixelLayout::Bgra => frame.width,
-            };
-            if !rustjay_render::texture::fits(&ctx.device.limits(), texels, frame.height) {
-                let size = (frame.width, frame.height);
-                if self.refused != Some(size) {
-                    self.refused = Some(size);
-                    let max = ctx.device.limits().max_texture_dimension_2d;
-                    engine.notify(
-                        format!(
-                            "NDI {}: its {}×{} frames don't fit this GPU's {max} px texture limit",
-                            self.source_name, size.0, size.1
-                        ),
-                        rustjay_core::NotificationLevel::Error,
-                        std::time::Duration::from_secs(8),
-                    );
-                }
-                (self.texture, self.view) = (None, None);
-                match frame.staged {
-                    Some(staged) => self.pending_remap.push(staged.buffer),
-                    None => self.receiver.recycle(frame.data),
-                }
-                // Cleared, so the last frame that fit doesn't stay up.
-                ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("NdiSource refused"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target.view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                });
-                return;
+            // A frame is its sender's size: one past this GPU's texture limit
+            // would be a validation panic on the render thread (#47).
+            let texel_width = texels(frame.layout, frame.width);
+            let max = ctx.device.limits().max_texture_dimension_2d;
+            if rustjay_render::texture::fits(&ctx.device.limits(), texel_width, frame.height) {
+                self.ensure_texture(ctx.device, frame.width, frame.height, frame.layout);
+            } else {
+                self.refuse(engine, max, (frame.width, frame.height), frame.layout);
             }
-            self.refused = None;
-            self.ensure_texture(ctx.device, frame.width, frame.height, frame.layout);
-            let texel_width = self.texel_width();
             let size = wgpu::Extent3d {
                 width: texel_width,
                 height: frame.height,
@@ -230,19 +212,48 @@ impl EffectInstance for NdiSource {
             }
         }
 
-        if let Some(ref view) = self.view {
-            let blit = match self.layout {
-                rustjay_io::NdiPixelLayout::Uyvy => BlitPipeline::blit_uyvy,
-                rustjay_io::NdiPixelLayout::Bgra => BlitPipeline::blit,
-            };
-            blit(
-                &self.pipeline,
-                ctx.device,
-                ctx.encoder,
-                view,
-                target.view,
-                ctx.vertex_buffer,
-            );
-        }
+        let Some(ref view) = self.view else {
+            // Refused: cleared every frame, so neither the last frame that fit
+            // nor the layer's effects run on their own output stays up.
+            if self.refused.is_some() {
+                ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("NdiSource refused"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target.view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
+            return;
+        };
+        let blit = match self.layout {
+            rustjay_io::NdiPixelLayout::Uyvy => BlitPipeline::blit_uyvy,
+            rustjay_io::NdiPixelLayout::Bgra => BlitPipeline::blit,
+        };
+        blit(
+            &self.pipeline,
+            ctx.device,
+            ctx.encoder,
+            view,
+            target.view,
+            ctx.vertex_buffer,
+        );
+    }
+}
+
+type NdiLayout = rustjay_io::NdiPixelLayout;
+
+/// Texels across a frame `width` wide. Packed 4:2:2 rides in a half-width
+/// RGBA texture: one texel carries two pixels.
+fn texels(layout: NdiLayout, width: u32) -> u32 {
+    match layout {
+        NdiLayout::Uyvy => width.div_ceil(2),
+        NdiLayout::Bgra => width,
     }
 }
