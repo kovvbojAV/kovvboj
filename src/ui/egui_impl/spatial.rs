@@ -305,18 +305,19 @@ pub(super) fn draw_spatial_inspector(ui: &mut egui::Ui, state: &mut KovvbojAppSt
                     .num_columns(2)
                     .show(ui, |ui| {
                         let [x, y, z] = &mut nudge.offset;
-                        // Bounded, so typing `inf` or `nan` can't reach the
-                        // rig or the saved set (#35). The rig draws to 1 km.
-                        for (label, value, speed, suffix, max) in [
-                            ("move x", x, 0.01, " m", 1000.0),
-                            ("move y", y, 0.01, " m", 1000.0),
-                            ("move z", z, 0.01, " m", 1000.0),
-                            ("yaw", &mut nudge.yaw, 0.1, "°", 360.0),
-                            ("pitch", &mut nudge.pitch, 0.1, "°", 180.0),
-                            ("lens", &mut nudge.fov, 0.1, "°", 170.0),
+                        // Bounded, so a typed `inf` or `nan` can't reach the
+                        // rig or the saved set (#35); wide, so no set saved
+                        // before the bound moves when it's opened.
+                        for (label, value, speed, suffix) in [
+                            ("move x", x, 0.01, " m"),
+                            ("move y", y, 0.01, " m"),
+                            ("move z", z, 0.01, " m"),
+                            ("yaw", &mut nudge.yaw, 0.1, "°"),
+                            ("pitch", &mut nudge.pitch, 0.1, "°"),
+                            ("lens", &mut nudge.fov, 0.1, "°"),
                         ] {
                             let label = ui.label(label);
-                            let value = egui::DragValue::new(value).range(-max..=max);
+                            let value = egui::DragValue::new(value).range(-1e5..=1e5);
                             dirty |= ui
                                 .add(value.speed(speed).suffix(suffix))
                                 .labelled_by(label.id)

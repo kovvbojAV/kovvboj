@@ -501,24 +501,33 @@ impl Workspace {
     }
 }
 
-/// Replace `path` with `bytes` so that a crash, a full disk or a folder that
-/// refuses new files leaves the old file whole: a temp file beside it is
-/// written and synced, then renamed over it. A symlinked file is written
-/// through to its target.
 /// Write `value` as JSON, unless it wouldn't load back. A non-finite `f32` is
-/// written as `null`, which then fails the next load and loses the set (#35),
-/// so the last good file is kept and the caller says why.
+/// written as `null`, which then fails the next load and loses the set (#35).
+/// The file is then left as it was, and this save goes beside it as
+/// `<name>.unloadable`, so no edit is lost while the caller says why.
 fn write_json<T: serde::Serialize + serde::de::DeserializeOwned>(
     path: &Path,
     value: &T,
 ) -> anyhow::Result<()> {
     let json = serde_json::to_string_pretty(value)?;
     if let Err(e) = serde_json::from_str::<T>(&json) {
-        anyhow::bail!("it wouldn't load back ({e}), so the last save is kept");
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(".unloadable");
+        let aside = PathBuf::from(aside);
+        let kept = match write_atomically(&aside, json.as_bytes()) {
+            Ok(()) => format!("this save is in {}", aside.display()),
+            Err(w) => format!("this save couldn't be kept either ({w})"),
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        anyhow::bail!("it wouldn't load back ({e}): {name} is left as it was, and {kept}");
     }
     Ok(write_atomically(path, json.as_bytes())?)
 }
 
+/// Replace `path` with `bytes` so that a crash, a full disk or a folder that
+/// refuses new files leaves the old file whole: a temp file beside it is
+/// written and synced, then renamed over it. A symlinked file is written
+/// through to its target.
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -867,10 +876,16 @@ mod stage_tests {
         let good = std::fs::read_to_string(ws.stage_path()).unwrap();
         let nudge = stage.spatial.projectors.entry("P".into()).or_default();
         nudge.offset[0] = f32::INFINITY;
+        stage.canvas_size = [1234, 567]; // an edit since, which must not be lost
         let saved = ws.save_stage(&stage);
         assert!(saved.is_err(), "a stage that won't load back isn't saved");
         assert_eq!(std::fs::read_to_string(ws.stage_path()).unwrap(), good);
         assert!(ws.load_stage().is_ok());
+        // This save is kept beside it, and the notice says where.
+        let aside = dir.join("stage.json.unloadable");
+        let notice = saved.unwrap_err().to_string();
+        assert!(notice.contains(&aside.display().to_string()), "{notice}");
+        assert!(std::fs::read_to_string(aside).unwrap().contains("1234"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
