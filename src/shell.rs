@@ -19,6 +19,8 @@ use rustjay_gui::egui_theme::{Palette, set_palette};
 use rustjay_gui::egui_widgets::{PillState, status_pill};
 use std::sync::{Arc, Mutex};
 
+#[cfg(all(test, feature = "projection", feature = "webcam"))]
+mod calibrate_tests;
 mod keys;
 mod remote;
 
@@ -1467,22 +1469,20 @@ impl KovvbojShell {
             }
         }
 
-        // App-owned windows. The open flag is copied into a local so the
-        // window can borrow it mutably while the body borrows `self`.
+        // App-owned windows.
         #[cfg(feature = "webcam")]
-        if self.show_calibrate {
-            let mut open = true;
+        {
+            // A run only advances while it is drawn, so a hidden window would
+            // leave one LED lit: hiding it any way stops it, and it can't fold.
             egui::Window::new("Calibrate")
-                .open(&mut open)
+                .open(&mut self.show_calibrate)
+                .collapsible(false)
                 .default_width(420.0)
                 .vscroll(true)
                 .show(&ctx, |ui| tab(&mut self.ledmap, ui, app_state, engine));
-            // A run only advances while it is drawn, so a closed window would
-            // leave the camera open and one LED lit. Closing is stopping.
-            if !open {
+            if !self.show_calibrate {
                 self.ledmap.stop();
             }
-            self.show_calibrate = open;
         }
 
         if self.show_sequencer {

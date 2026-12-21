@@ -237,6 +237,8 @@ pub mod api_state;
 #[cfg(all(feature = "api", feature = "mixer"))]
 mod app_commands;
 pub mod control;
+#[cfg(feature = "projection")]
+mod dmx;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod persistence;
@@ -1384,122 +1386,6 @@ fn led_tile(quad: &[[f32; 2]; 4], canvas: [u32; 2]) -> ([u32; 2], [f32; 4], [[f3
     let size = [0, 1].map(|a| ((span[a] * canvas[a] as f32).ceil() as u32).clamp(1, 2048));
     let local = quad.map(|p| [(p[0] - lo[0]) / span[0], (p[1] - lo[1]) / span[1]]);
     (size, [lo[0], lo[1], hi[0], hi[1]], local)
-}
-
-/// Build the atlas layout that packs all of an output's segments.
-#[cfg(feature = "projection")]
-/// Resolve the normalized region a segment samples: the referenced surface's
-/// `uv_crop_rect` when `source_surface` is set (and found), otherwise the
-/// segment's own `region`.
-#[cfg(feature = "projection")]
-fn segment_region(
-    seg: &crate::stage::LightingSegment,
-    surfaces: &[crate::stage::KovvbojSurface],
-) -> [f32; 4] {
-    match &seg.source_surface {
-        Some(uuid) => surfaces
-            .iter()
-            .find(|s| &s.uuid == uuid)
-            .map(|s| s.uv_crop_rect)
-            .unwrap_or(seg.region),
-        None => seg.region,
-    }
-}
-
-/// The mixer channel a segment samples instead of the master composite: the
-/// one its source surface is routed to, when it names a surface and that
-/// surface is on a channel. Master/Domemaster/Deck surfaces sample the master
-/// at the surface's crop (deck routing is not implemented, as for projectors).
-#[cfg(feature = "projection")]
-fn segment_channel<'a>(
-    seg: &crate::stage::LightingSegment,
-    surfaces: &'a [crate::stage::KovvbojSurface],
-) -> Option<&'a str> {
-    let uuid = seg.source_surface.as_ref()?;
-    let surf = surfaces.iter().find(|s| &s.uuid == uuid)?;
-    match &surf.source {
-        crate::stage::SurfaceSource::Channel(ch) => Some(ch),
-        _ => None,
-    }
-}
-
-#[cfg(feature = "projection")]
-fn output_atlas_layout(
-    output: &crate::stage::LightingOutput,
-    surfaces: &[crate::stage::KovvbojSurface],
-) -> rustjay_projection::AtlasLayout {
-    let segs: Vec<_> = output
-        .segments
-        .iter()
-        .map(|s| {
-            (
-                [s.grid[0].max(1) as u32, s.grid[1].max(1) as u32],
-                segment_region(s, surfaces),
-            )
-        })
-        .collect();
-    rustjay_projection::AtlasLayout::from_segments(segs)
-}
-
-/// Map a BGRA8 atlas readback into a [`rustjay_lighting::DmxFrame`] for a
-/// lighting output. M3: multi-segment, profile-driven, scan-order aware.
-#[cfg(feature = "projection")]
-fn build_dmx_frame(
-    output: &crate::stage::LightingOutput,
-    profiles: &[crate::stage::FixtureProfile],
-    bgra: &[u8],
-    layout: &rustjay_projection::AtlasLayout,
-) -> rustjay_lighting::DmxFrame {
-    let mut frame = rustjay_lighting::DmxFrame::new();
-    for (tile, seg) in layout.tiles.iter().zip(output.segments.iter()) {
-        if !seg.enabled {
-            continue;
-        }
-        let profile = profiles
-            .iter()
-            .find(|p| p.id == seg.profile)
-            .unwrap_or_else(|| {
-                log::warn!(
-                    "[Lighting] profile '{}' not found; falling back to RGB",
-                    seg.profile
-                );
-                profiles
-                    .first()
-                    .expect("at least one fixture profile must exist")
-            });
-
-        let pixels = rustjay_lighting::demux_tile(
-            bgra,
-            layout.size[0],
-            [tile.offset[0], tile.offset[1]],
-            [tile.size[0], tile.size[1]],
-            seg.scan,
-        );
-
-        let footprint = profile.footprint();
-        let mut fixtures = Vec::with_capacity(pixels.len() * footprint);
-        for pixel in pixels {
-            fixtures.extend_from_slice(&rustjay_lighting::color_pipeline(
-                pixel,
-                output.gamma,
-                &seg.color,
-                profile,
-            ));
-        }
-
-        let start_universe = match output.output_type {
-            crate::stage::OutputType::Sacn => seg.start_universe.max(1),
-            _ => seg.start_universe,
-        };
-        rustjay_lighting::pack_fixtures(
-            &mut frame,
-            footprint,
-            &fixtures,
-            start_universe,
-            seg.start_channel,
-        );
-    }
-    frame
 }
 
 /// Build an `EffectInstance` + `Deck` from a library `SourceEntry`.
@@ -4177,6 +4063,7 @@ impl EffectPlugin for KovvbojRootPlugin {
             device,
             queue,
             engine.show_time_seconds,
+            engine.get_param(crate::ui::MASTER_DIM).unwrap_or(1.0),
         );
 
         // Sync headless outputs: add any newly-enabled configs.
@@ -4543,6 +4430,11 @@ impl EffectPlugin for KovvbojRootPlugin {
                         // to their channel textures (released at block end).
                         #[cfg(feature = "mixer")]
                         let mixer_guard = state.mixer.lock().ok();
+                        // For what's sampled before the mixer dims the master.
+                        #[cfg(feature = "mixer")]
+                        let dim = mixer_guard.as_ref().map_or(1.0, |m| m.master_dim);
+                        #[cfg(not(feature = "mixer"))]
+                        let dim = 1.0;
 
                         for lo in state.stage.lighting_outputs.iter_mut() {
                             // Collect patch spans for overlap detection.
@@ -4580,7 +4472,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                                 }
                                 continue;
                             }
-                            let layout = output_atlas_layout(lo, &state.stage.surfaces);
+                            let layout = dmx::output_atlas_layout(lo, &state.stage.surfaces);
                             let sampler_id = match lo.sampler_id {
                                 Some(id) => {
                                     sub.update_pixel_sampler(id, layout);
@@ -4608,7 +4500,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                                 .segments
                                 .iter()
                                 .map(|seg| {
-                                    let ch = segment_channel(seg, &state.stage.surfaces)?;
+                                    let ch = dmx::segment_channel(seg, &state.stage.surfaces)?;
                                     #[cfg(feature = "mixer")]
                                     {
                                         let tex = mixer_guard.as_ref()?.channel_texture(ch)?;
@@ -4634,6 +4526,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                                 })
                                 .collect();
                             sub.set_sampler_tile_sources(sampler_id, &tile_sources);
+                            let own: Vec<bool> = tile_sources.iter().map(Option::is_some).collect();
 
                             if let std::collections::hash_map::Entry::Vacant(slot) =
                                 state.lighting_senders.entry(sampler_id)
@@ -4660,7 +4553,8 @@ impl EffectPlugin for KovvbojRootPlugin {
                             }
 
                             if let Some((px, layout)) = sub.pixel_sampler_atlas(sampler_id) {
-                                let mut frame = build_dmx_frame(lo, &profiles, px, layout);
+                                let mut frame =
+                                    dmx::build_dmx_frame(lo, &profiles, px, layout, &own, dim);
                                 // The LED map and the rig share this device's
                                 // stream: their channels go over the segments'.
                                 if lo.led_map
@@ -4675,9 +4569,11 @@ impl EffectPlugin for KovvbojRootPlugin {
                                         .find(|p| p.id == rig.profile)
                                         .or(profiles.first())
                                 {
+                                    let factor = state.spatial.dim_factor(dim);
+                                    let color = dmx::dimmed(&rig.color, factor, lo.gamma);
                                     state
                                         .spatial
-                                        .write_dmx(&mut frame, profile, lo.gamma, &rig.color);
+                                        .write_dmx(&mut frame, profile, lo.gamma, &color);
                                 }
                                 // A running calibration flashes these on its
                                 // own; an sACN output sending them too would
@@ -5234,33 +5130,6 @@ mod tests {
         let (size, region, local) = led_tile(&off_left, [1920, 1080]);
         assert_eq!((size, region), ([960, 1080], [0.0, 0.0, 0.5, 1.0]));
         assert_eq!(local[1], [1.0, 0.0]);
-    }
-
-    #[cfg(feature = "projection")]
-    #[test]
-    fn artnet_output_packs_a_frame_into_universe_zero() {
-        let output = crate::stage::LightingOutput {
-            output_type: crate::stage::OutputType::ArtNet,
-            segments: vec![crate::stage::LightingSegment {
-                grid: [1, 1],
-                start_universe: 0,
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        let layout =
-            rustjay_projection::AtlasLayout::from_segments(vec![([1, 1], [0.0, 0.0, 1.0, 1.0])]);
-        let frame = build_dmx_frame(
-            &output,
-            &crate::stage::builtin_fixture_profiles(),
-            &[0, 0, 255, 255],
-            &layout,
-        );
-        assert_eq!(
-            &frame.get(0).expect("Art-Net universe 0")[..3],
-            &[255, 0, 0]
-        );
-        assert!(frame.get(1).is_none());
     }
 
     /// The resources root is looked up in a fixed order, and a candidate only
