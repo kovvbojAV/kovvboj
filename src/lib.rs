@@ -1042,7 +1042,7 @@ impl KovvbojAppState {
             }
         }
         #[cfg(feature = "projection")]
-        {
+        if self.ready {
             match self.workspace.save_stage(&self.stage) {
                 Ok(_) => log::info!("[Workspace] stage saved"),
                 Err(e) => {
