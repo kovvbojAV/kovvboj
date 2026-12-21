@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   gates:
-    uses: BlueJayLouche/rustjay-engine/.github/workflows/rust-gates.yml@9ebe723fc20d043a83c3e76f729e8506e6616cec
+    uses: BlueJayLouche/rustjay-engine/.github/workflows/rust-gates.yml@9cde582830172f27bb717902f7e147a1330b01e3
     with:
       # alsa (cpal) and the v4l/udev webcam path (nokhwa); mesa-vulkan-drivers
       # gives wgpu a software (lavapipe) adapter for the kittest snapshots.
