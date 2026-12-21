@@ -253,16 +253,19 @@ pub fn prepare(
 ) {
     let config = &stage.spatial;
     let projectors = scene_projectors(stage);
-    match reload(
+    let loaded = match reload(
         &rt.loaded,
         &rt.loaded_projectors,
         &config.model_path,
         &projectors,
     ) {
-        Reload::None => {}
-        Reload::Rename if rename(rt, &projectors) => {}
-        Reload::Rename | Reload::Rebuild => load(rt, &config.model_path, projectors),
-    }
+        Reload::None => false,
+        Reload::Rename if rename(rt, &projectors) => false,
+        Reload::Rename | Reload::Rebuild => {
+            load(rt, &config.model_path, projectors);
+            true
+        }
+    };
     rt.active = rt.scene.is_some() && in_use(stage, rt.view_seen, Instant::now());
     let Some(scene) = rt.scene.as_mut() else {
         return;
@@ -303,10 +306,26 @@ pub fn prepare(
         rt.fixtures = patch_rows(&bars, start, footprint);
         rt.patch = Some(wanted);
     }
-    // Idle, Bevy and its task-pool threads cost ~half the app's CPU for a
-    // picture nobody sees. Loaded and patched still, so it wakes in a frame.
-    if rt.active {
+    for _ in 0..updates(loaded, rt.active) {
         scene.update(device, queue, show_time_seconds);
+    }
+}
+
+/// How many times the scene steps this frame. Idle, Bevy and its task-pool
+/// threads cost ~half the app's CPU for a picture nobody sees, so it rests,
+/// loaded and patched, and wakes in a frame. But its first steps compile
+/// every pipeline, which stalled every output for 90 ms (1.8 s with a cold
+/// shader cache) the first time a rig loaded at rest was looked at mid-show.
+/// So it takes them as it loads (#51).
+/// ponytail: four, measured on the sample LED cube (the compile is the
+/// second). A model that takes more steps to prepare would still compile the
+/// rest on first use; the upgrade is stepping until Bevy's `PipelineCache`
+/// has nothing waiting, which needs the engine to expose it.
+fn updates(loaded: bool, active: bool) -> usize {
+    match (loaded, active) {
+        (true, _) => 4,
+        (false, true) => 1,
+        (false, false) => 0,
     }
 }
 
@@ -602,6 +621,17 @@ pub const VIEW_ASPECT: f32 = VIEW[0] as f32 / VIEW[1] as f32;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bug (#51): a rig loaded at rest took its first steps, which
+    /// compile every pipeline, the first time it was looked at mid-show. It
+    /// now takes them as it loads, and only steps while in use after that.
+    #[test]
+    fn a_rig_compiles_as_it_loads_not_when_first_used() {
+        assert!(updates(true, false) >= 2, "the compile is the second step");
+        assert_eq!(updates(true, true), updates(true, false));
+        assert_eq!(updates(false, true), 1);
+        assert_eq!(updates(false, false), 0, "at rest, it rests");
+    }
 
     /// Bars pack back to back and never split while they fit in a universe;
     /// a bar longer than a universe starts where its first pixel fits and
