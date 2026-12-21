@@ -383,8 +383,7 @@ impl Workspace {
     pub fn save_scene(&self, scene: &Scene) -> anyhow::Result<()> {
         self.ensure_dir()?;
         let path = self.scene_path();
-        let json = serde_json::to_string_pretty(scene)?;
-        write_atomically(&path, json.as_bytes())?;
+        write_json(&path, scene)?;
         log::info!("[Workspace] scene saved to {}", path.display());
         Ok(())
     }
@@ -447,8 +446,7 @@ impl Workspace {
     pub fn save_stage(&self, stage: &crate::stage::KovvbojStage) -> anyhow::Result<()> {
         self.ensure_dir()?;
         let path = self.stage_path();
-        let json = serde_json::to_string_pretty(stage)?;
-        write_atomically(&path, json.as_bytes())?;
+        write_json(&path, stage)?;
         log::info!("[Workspace] stage saved to {}", path.display());
         Ok(())
     }
@@ -501,6 +499,29 @@ impl Workspace {
     pub fn exists(&self) -> bool {
         self.scene_path().exists()
     }
+}
+
+/// Write `value` as JSON, unless it wouldn't load back. A non-finite `f32` is
+/// written as `null`, which then fails the next load and loses the set (#35).
+/// The file is then left as it was, and this save goes beside it as
+/// `<name>.unloadable`, so no edit is lost while the caller says why.
+fn write_json<T: serde::Serialize + serde::de::DeserializeOwned>(
+    path: &Path,
+    value: &T,
+) -> anyhow::Result<()> {
+    let json = serde_json::to_string_pretty(value)?;
+    if let Err(e) = serde_json::from_str::<T>(&json) {
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(".unloadable");
+        let aside = PathBuf::from(aside);
+        let kept = match write_atomically(&aside, json.as_bytes()) {
+            Ok(()) => format!("this save is in {}", aside.display()),
+            Err(w) => format!("this save couldn't be kept either ({w})"),
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        anyhow::bail!("it wouldn't load back ({e}): {name} is left as it was, and {kept}");
+    }
+    Ok(write_atomically(path, json.as_bytes())?)
 }
 
 /// Replace `path` with `bytes` so that a crash, a full disk or a folder that
@@ -841,6 +862,60 @@ mod stage_tests {
             unreadable()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The bug (#35): `inf` typed into a nudge was saved as `null`, which
+    /// doesn't load, so the next launch lost the stage. A save that wouldn't
+    /// load back now fails and keeps the last good file.
+    #[test]
+    fn a_save_that_would_not_load_keeps_the_last_good_file() {
+        let dir = fresh("stage-inf");
+        let ws = Workspace::new(&dir);
+        let mut stage = crate::stage::KovvbojStage::default();
+        ws.save_stage(&stage).unwrap();
+        let good = std::fs::read_to_string(ws.stage_path()).unwrap();
+        let nudge = stage.spatial.projectors.entry("P".into()).or_default();
+        nudge.offset[0] = f32::INFINITY;
+        stage.canvas_size = [1234, 567]; // an edit since, which must not be lost
+        let saved = ws.save_stage(&stage);
+        assert!(saved.is_err(), "a stage that won't load back isn't saved");
+        assert_eq!(std::fs::read_to_string(ws.stage_path()).unwrap(), good);
+        assert!(ws.load_stage().is_ok());
+        // This save is kept beside it, and the notice says where.
+        let aside = dir.join("stage.json.unloadable");
+        let notice = saved.unwrap_err().to_string();
+        assert!(notice.contains(&aside.display().to_string()), "{notice}");
+        assert!(std::fs::read_to_string(aside).unwrap().contains("1234"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The bug (#34): 0.3.0 stopped writing an LED surface's `enabled`,
+    /// which 0.2.1 requires, so 0.2.1 couldn't read a newer stage and wrote
+    /// its default over it. Parsed here with 0.2.1's own shape.
+    #[test]
+    fn an_led_surface_still_loads_on_0_2_1() {
+        #[derive(serde::Deserialize)]
+        #[allow(dead_code)]
+        struct LedSurface021 {
+            path: String,
+            quad: [[f32; 2]; 4],
+            enabled: bool,
+            #[serde(default)]
+            priority: u8,
+        }
+        let stage = crate::stage::KovvbojStage {
+            led_surface: Some(crate::stage::LedSurface {
+                path: "ledmap.json".into(),
+                quad: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                enabled: false,
+                priority: 100,
+                points: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&stage).unwrap();
+        let read = serde_json::from_value::<LedSurface021>(json["led_surface"].clone());
+        assert!(read.is_ok(), "0.2.1 reads it: {:?}", read.err());
     }
 
     /// Between opening a set and the frame that reads it, a save must not

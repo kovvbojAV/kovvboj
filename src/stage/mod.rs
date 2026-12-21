@@ -251,12 +251,12 @@ pub struct LedSurface {
     pub path: String,
     /// Placement quad on the stage canvas: `[TL, TR, BR, BL]`, normalized.
     pub quad: [[f32; 2]; 4],
-    /// Legacy: the old LED output's switch and sACN priority, from before a
-    /// lighting output carried the strip. Read once on load, to move a lit
-    /// strip onto an output (see [`KovvbojStage::migrate_legacy_segments`]).
-    #[serde(default, skip_serializing)]
+    /// Legacy: the old LED output's switch and priority, read once on load to
+    /// move a lit strip onto an output ([`KovvbojStage::migrate_legacy_segments`]).
+    /// Still written: 0.2.1 requires `enabled`, and can't read a stage without.
+    #[serde(default)]
     pub enabled: bool,
-    #[serde(default = "led_priority_default", skip_serializing)]
+    #[serde(default = "led_priority_default")]
     pub priority: u8,
     /// Runtime cache of each LED's `(u,v)` loaded from `path`, for drawing.
     #[serde(skip)]
