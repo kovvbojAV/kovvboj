@@ -122,6 +122,8 @@ pub struct SpatialRuntime {
     /// sampled at from the master, or none (1) from a deck, a layer or the
     /// generated fallback. See [`SpatialRuntime::dim_factor`].
     look_dim: Option<f32>,
+    /// Since when a rig that just loaded has been stepping until it's ready.
+    warming: Option<Instant>,
 }
 
 /// How long the 3D view counts as on screen after it was last drawn. The UI
@@ -325,29 +327,35 @@ pub fn prepare(
         rt.fixtures = patch_rows(&bars, start, footprint);
         rt.patch = Some(wanted);
     }
-    for _ in 0..updates(loaded, rt.active) {
+    if loaded {
+        rt.warming = Some(Instant::now());
+    }
+    if rt.active || rt.warming.is_some() {
         scene.update(device, queue, show_time_seconds);
         rt.look_dim = Some(if rt.from_master { dim } else { 1.0 });
     }
-}
-
-/// How many times the scene steps this frame. Idle, Bevy and its task-pool
-/// threads cost ~half the app's CPU for a picture nobody sees, so it rests,
-/// loaded and patched, and wakes in a frame. But its first steps compile
-/// every pipeline, which stalled every output for 90 ms (1.8 s with a cold
-/// shader cache) the first time a rig loaded at rest was looked at mid-show.
-/// So it takes them as it loads (#51).
-/// ponytail: four, measured on the sample LED cube (the compile is the
-/// second). A model that takes more steps to prepare would still compile the
-/// rest on first use; the upgrade is stepping until Bevy's `PipelineCache`
-/// has nothing waiting, which needs the engine to expose it.
-fn updates(loaded: bool, active: bool) -> usize {
-    match (loaded, active) {
-        (true, _) => 4,
-        (false, true) => 1,
-        (false, false) => 0,
+    if rt
+        .warming
+        .is_some_and(|since| warmed(scene.ready(), since.elapsed()))
+    {
+        rt.warming = None;
     }
 }
+
+/// Whether a rig that just loaded can rest. Idle, Bevy and its task-pool
+/// threads cost ~half the app's CPU for a picture nobody sees, so the rig rests
+/// until something uses it. But Bevy loads the model in the background and
+/// compiles each pipeline the first time it draws: a rig loaded at rest and
+/// first looked at mid-show stalled every output for that compile, 90 ms to
+/// 1.8 s on the sample LED cube (#51). So it steps as it loads, a frame at a
+/// time, until the scene is `ready`.
+/// ponytail: gives up after `WARM_LIMIT`, so a model that never settles rests
+/// anyway; its compile is then left to first use, as before.
+fn warmed(ready: bool, warming_for: Duration) -> bool {
+    ready || warming_for > WARM_LIMIT
+}
+
+const WARM_LIMIT: Duration = Duration::from_secs(20);
 
 /// What a change to the model or to the scene's projectors asks of it.
 #[derive(Debug, PartialEq)]
@@ -647,15 +655,46 @@ pub const VIEW_ASPECT: f32 = VIEW[0] as f32 / VIEW[1] as f32;
 mod tests {
     use super::*;
 
-    /// The bug (#51): a rig loaded at rest took its first steps, which
-    /// compile every pipeline, the first time it was looked at mid-show. It
-    /// now takes them as it loads, and only steps while in use after that.
+    /// The bug (#51): a rig loaded at rest took its first steps, and with them
+    /// every pipeline compile, the first time it was used mid-show. It now
+    /// steps as it loads until the scene is ready, at rest throughout, then
+    /// rests. GPU test: opt in with `RUSTJAY_GPU_TESTS=1`, as the engine's are.
     #[test]
-    fn a_rig_compiles_as_it_loads_not_when_first_used() {
-        assert!(updates(true, false) >= 2, "the compile is the second step");
-        assert_eq!(updates(true, true), updates(true, false));
-        assert_eq!(updates(false, true), 1);
-        assert_eq!(updates(false, false), 0, "at rest, it rests");
+    fn a_rig_loaded_at_rest_is_ready_before_it_is_used() {
+        if std::env::var("RUSTJAY_GPU_TESTS").as_deref() != Ok("1") {
+            eprintln!("RUSTJAY_GPU_TESTS != 1, skipping the rig GPU test");
+            return;
+        }
+        fn now<F: std::future::Future>(f: F) -> F::Output {
+            let mut f = std::pin::pin!(f);
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            loop {
+                if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                    return v;
+                }
+            }
+        }
+        let instance = wgpu::Instance::default();
+        let adapter = now(instance.request_adapter(&Default::default())).expect("an adapter");
+        let (device, queue) = now(adapter.request_device(&Default::default())).expect("a device");
+        remember_gpu(&rustjay_core::GpuContext {
+            instance: &instance,
+            adapter: &adapter,
+            device: &device,
+            queue: &queue,
+        });
+        let mut stage = KovvbojStage::default();
+        stage.spatial.model_path =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/led-cube.gltf").into();
+        let mut rt = SpatialRuntime::default();
+        let frames = (1..=600).find(|_| {
+            prepare(&mut rt, &stage, &device, &queue, 0.0, 1.0);
+            assert!(!rt.active, "at rest throughout");
+            rt.warming.is_none()
+        });
+        assert!(frames.is_some(), "warmed within 600 frames at rest");
+        let scene = rt.scene.as_mut().expect("loaded").get_mut().unwrap();
+        assert!(scene.ready(), "ready, not given up on");
     }
 
     /// The bug (#38): Master Dim scales only what mixes into the master, so a
