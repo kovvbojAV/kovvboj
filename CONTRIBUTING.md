@@ -106,6 +106,8 @@ it passes here it passes there.
 |---|---|---|
 | credits | `cargo xtask credits` | Every bundled shader has a row in `shaders/CREDITS.md` (and every row is a bundled shader); bundled fonts and icons sit beside their licence. |
 | file-size | `cargo xtask file-size` | No Rust file over 1500 lines. The files over it today are listed with their size in `xtask/src/main.rs`: they may not grow, and a row goes once its file is under. Split by concern; never raise a row. |
+| ui-literals | `cargo xtask ui-literals` | No new literal colour or glyph label ("+ Add", "×", "▶") in shipped code. A palette preset only reaches colours painted through `colors::*`, and an `Icon` carries the accessible name a glyph lacks. The files that have some today are rows in `xtask/src/main.rs`: a row only shrinks, and is lowered when its file drops under it. |
+| reachability | `cargo xtask reachability` | Every command the API and MCP accept (`AppCommand`) is one the UI can do too: each has a row naming the sink both paths share, which shipped UI code must use, or an `API_ONLY` row with the reason. The variants are read from the enum, so a new command with no row fails. |
 | fmt | `cargo fmt --all -- --check` | rustfmt-clean. |
 | clippy | `cargo clippy --locked --workspace --all-targets -- -D warnings` | No warnings with default features, on this OS's code paths. |
 | clippy (projection, ndi), clippy (spatial), clippy (no webcam, api) | `--features projection,ndi` / `--features spatial` / `--no-default-features --features mixer,egui,led,projection,api` | The Stage, NDI and 3D builds, and the maintainer harness's build. |
@@ -129,10 +131,14 @@ cause.
 
 ### Fixing a bug
 
-A fix brings a regression test that fails without it. If there's no seam to test
-it at, say why in the pull request and open an issue for the seam. The pull
-request carries a short escape note: what escaped, why the tests missed it, and
-which gate now covers it (the template asks).
+A fix brings a regression test that fails without it: run it before the fix,
+see it fail by assertion (not by a compile error or a panic elsewhere), and
+say in the pull request what it printed. A test that still passes with the fix
+removed guards nothing. If there's no seam to test it at, say why in the pull
+request and open an issue for the seam. The pull request carries a short escape
+note: what escaped, why the tests missed it, which gate now covers it, and the
+class of defect that gate covers. One test over the class (a table, a scan)
+beats one test per instance (the template asks).
 
 ### Review
 
@@ -141,6 +147,27 @@ captured textures), network outputs (DMX, NDI, Syphon, Spout), recording, or
 saved-file migrations get an adversarial review before merging: a second
 reviewer tries to break the change, posts the verdict on the pull request, and
 the findings are resolved first.
+
+The reviewer starts fresh and works from a brief, never from the author's
+reasoning, which would bias the review:
+
+- **Gets:** the diff, the base it applies to, and the authority for the area
+  (the wgpu, NDI, Syphon or Spout docs and headers; the saved-file format
+  before the change). Not the pull request's rationale.
+- **Falsifies:** the change's claim, stated in one sentence. At least: every
+  path that drops a GPU resource, stream or socket, and the thread it runs on;
+  frame-timing claims ("after the next frame") against what the device gives; a
+  lock or channel after a panic on the far side; callbacks that take a lock the
+  caller holds; tests that pass while the claim is false (they never reach the
+  path); old saved files loading, and new ones loading on the last release.
+- **Reports:** per finding, severity, `file:line`, the input or event sequence,
+  the expected result and its authority, and the observed result. Also what it
+  probed and found sound, so a clean report shows its coverage.
+
+A crash, lost data (a recording, a saved show), a hang, unsound `unsafe`, or a
+glitch on a live output in normal use blocks the merge. Anything else becomes
+an issue. A rejected finding gets a one-line reason on the pull request, so
+nobody raises it again unknowingly.
 
 The formatting sweep is listed in `.git-blame-ignore-revs`; run
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` once so local `git

@@ -58,12 +58,31 @@ template. Don't weaken or remove a gate to make a change pass.
 
 - A bug fix brings a regression test that fails without it, or says why there's
   no seam (and opens an issue for one), plus the escape note the template asks for.
+  "Fails without it" means you saw it fail by assertion before the fix. A
+  negative control that still passes proves nothing: say so and fix the control.
 - A change that touches unsafe/FFI, GPU interop, network outputs (DMX, NDI,
   Syphon, Spout), recording, or saved-file migrations gets an adversarial
-  review before merging (a separate reviewer briefed to break it); post its
-  verdict on the pull request and resolve the findings.
+  review before merging, briefed as CONTRIBUTING.md's Review section says
+  (the reviewer never gets your reasoning); post its verdict on the pull
+  request and resolve the findings. A finding that doesn't block becomes an
+  issue; don't drop it.
 - New bundled shaders, fonts and icons need their credit (`cargo xtask
   credits`); files may not grow past the size ratchet (`cargo xtask file-size`).
+- UI paints with `colors::*` roles and draws `Icon`s, not literal colours or
+  glyph text (`cargo xtask ui-literals`, a ratchet like file-size). A label
+  names its shortcut with `Context::format_shortcut`, never a typed ⌘.
+- A new API or MCP command needs a UI surface, or an `API_ONLY` row saying why
+  not (`cargo xtask reachability`).
+- Run a gate, read its pass line, then commit. Never chain a commit after a
+  gate piped into `tail` or `echo`, which drops its exit status.
+- A failing test is never rerun to make it pass: report its output verbatim and
+  find the cause.
+- Don't change a test's expected value or a snapshot to make it pass. If one
+  has to change, the pull request says why.
+- Ask before adding a dependency.
+- Fill in the template's AI use section: it is the project's AI usage record.
+- The same failure twice, an ambiguous spec, or a step that needs one of these
+  rules broken: stop and ask, don't guess.
 
 ## Agent skills
 

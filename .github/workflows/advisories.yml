@@ -13,4 +13,4 @@ permissions:
 
 jobs:
   audit:
-    uses: BlueJayLouche/rustjay-engine/.github/workflows/rust-advisories.yml@9ee48f59d2d0c37e884ff61829bf55e2e49325a1
+    uses: BlueJayLouche/rustjay-engine/.github/workflows/rust-advisories.yml@9cde582830172f27bb717902f7e147a1330b01e3
