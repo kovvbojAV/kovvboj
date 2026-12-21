@@ -16,9 +16,10 @@ fn main() -> ExitCode {
         Some("gates") => gates(&root),
         Some("credits") => credits(&root),
         Some("file-size") => file_size(&root),
+        Some("ui-literals") => ui_literals(&root),
         Some("maintainer") => maintainer::run(&root, std::env::args().any(|a| a == "--ci")),
         _ => Err(
-            "usage: cargo xtask <gates | credits | file-size | maintainer [--ci]>\n\
+            "usage: cargo xtask <gates | credits | file-size | ui-literals | maintainer [--ci]>\n\
                   gates runs everything CI requires, for this OS; maintainer drives the\n\
                   real app (see CONTRIBUTING.md)"
                 .into(),
@@ -101,7 +102,11 @@ fn gate_list() -> Vec<(&'static str, Vec<&'static str>)> {
 
 fn gates(root: &Path) -> Result<(), String> {
     println!("gates: root {}", root.display());
-    let own: [(&str, Check); 2] = [("credits", credits), ("file-size", file_size)];
+    let own: [(&str, Check); 3] = [
+        ("credits", credits),
+        ("file-size", file_size),
+        ("ui-literals", ui_literals),
+    ];
     let mut passed = Vec::new();
     for (name, check) in own {
         println!("\n== {name}");
@@ -219,6 +224,90 @@ fn file_size(root: &Path) -> Result<(), String> {
     finish("file-size", files.len(), problems)
 }
 
+/// Literal colours and glyph labels in shipped UI code, per file:
+/// `(path, colours, glyphs)`. The palette is swappable at run time, so a
+/// literal colour ignores the preset the user picked; a glyph typed as text
+/// ("+ Add", "×", "▶") is an icon a screen reader can't name (`src/ui/icons.rs`).
+/// Each row is the count when the gate landed: it may only shrink, a file not
+/// listed may have none, and a file that drops below its row lowers it.
+// ponytail: counts, not positions, so swapping one literal for another passes;
+// list the literals themselves if that ever matters.
+const UI_LITERALS: &[(&str, usize, usize)] = &[
+    ("src/lib.rs", 0, 1),
+    ("src/shell.rs", 2, 0),
+    ("src/splash.rs", 2, 0),
+    ("src/ui/egui_impl/spatial.rs", 2, 0),
+    ("src/ui/laser_tab.rs", 9, 0),
+    ("src/ui/ledmap_tab.rs", 1, 0),
+    ("src/ui/mod.rs", 50, 21),
+];
+
+/// Text that stands in for an icon: the glyph alone, or leading a label.
+const GLYPHS: [&str; 17] = [
+    "+", "×", "✕", "✓", "✔", "▾", "▸", "▼", "▶", "▲", "⋯", "⋮", "−", "⌄", "›", "‹", "⚠",
+];
+
+fn ui_literals(root: &Path) -> Result<(), String> {
+    let files = tracked(root, &["src/*.rs"])?;
+    let mut problems = Vec::new();
+    for path in &files {
+        let src = std::fs::read_to_string(root.join(path)).unwrap_or_default();
+        let found = count_ui_literals(&src);
+        let row = UI_LITERALS.iter().find(|r| r.0 == path);
+        let allowed = row.map_or((0, 0), |r| (r.1, r.2));
+        if found.0 > allowed.0 {
+            problems.push(format!(
+                "{path}: {} literal colour(s), over its {}: paint with a `colors::*` role",
+                found.0, allowed.0
+            ));
+        }
+        if found.1 > allowed.1 {
+            problems.push(format!(
+                "{path}: {} glyph label(s), over its {}: draw an `Icon`",
+                found.1, allowed.1
+            ));
+        }
+        if row.is_some() && found != allowed && found.0 <= allowed.0 && found.1 <= allowed.1 {
+            problems.push(format!(
+                "{path}: now {found:?}, under its row {allowed:?}: lower the row (remove it at (0, 0))"
+            ));
+        }
+    }
+    for (path, ..) in UI_LITERALS {
+        if !files.iter().any(|f| f == path) {
+            problems.push(format!("{path}: gone: remove its row"));
+        }
+    }
+    finish("ui-literals", files.len(), problems)
+}
+
+/// `(literal colours, glyph labels)` in one file's shipped code.
+fn count_ui_literals(src: &str) -> (usize, usize) {
+    // ponytail: shipped code is what precedes the first `#[cfg(test)]`; a test
+    // module in the middle of a file would be counted with it.
+    let shipped = src.split("#[cfg(test)]").next().unwrap_or_default();
+    let mut found = (0, 0);
+    for line in shipped.lines() {
+        if line.trim_start().starts_with("//") {
+            continue;
+        }
+        found.0 += line
+            .match_indices("Color32::")
+            .filter(|(i, m)| {
+                let rest = &line[i + m.len()..];
+                rest.starts_with("from_")
+                    || (rest.starts_with(|c: char| c.is_ascii_uppercase())
+                        && !rest.starts_with("TRANSPARENT"))
+            })
+            .count();
+        for g in GLYPHS {
+            found.1 += line.matches(&format!("\"{g}\"")).count();
+            found.1 += line.matches(&format!("\"{g} ")).count();
+        }
+    }
+    found
+}
+
 /// Runs cargo in the checkout; Err if it fails.
 fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -266,7 +355,21 @@ fn tracked(root: &Path, pathspecs: &[&str]) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::credited;
+    use super::{count_ui_literals, credited};
+
+    #[test]
+    fn counts_literal_colours_and_glyph_labels_in_shipped_code() {
+        let src = r#"
+let a = egui::Color32::from_rgb(1, 2, 3);
+let b = [Color32::WHITE, Color32::TRANSPARENT];
+fn ink() -> Color32 { colors::ink() }
+// Color32::RED in a comment
+ui.button("+ Add"); ui.button("×"); ui.label("a + b"); ui.label("1920×1080");
+#[cfg(test)]
+mod tests { const C: Color32 = Color32::BLACK; fn t() { ui.button("▶"); } }
+"#;
+        assert_eq!(count_ui_literals(src), (2, 2));
+    }
 
     #[test]
     fn reads_shader_rows_from_the_credits_doc() {
