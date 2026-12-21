@@ -114,7 +114,8 @@ pub struct SpatialRuntime {
     /// When the STAGE 3D view was last drawn. The UI stamps it.
     pub view_seen: Option<Instant>,
     /// Whether the rig steps and renders this frame. See [`in_use`]. Its DMX
-    /// goes out regardless: held still, the probes hold the last look.
+    /// goes out regardless: held still, the probes hold the last look. A rig
+    /// that just loaded also steps, unrendered, while it warms (see [`steps`]).
     active: bool,
     /// Whether the picture bound is the master, which the mixer has dimmed.
     from_master: bool,
@@ -330,7 +331,7 @@ pub fn prepare(
     if loaded {
         rt.warming = Some(Instant::now());
     }
-    if rt.active || rt.warming.is_some() {
+    if steps(rt.active, rt.warming.is_some(), config.bypass) {
         scene.update(device, queue, show_time_seconds);
         rt.look_dim = Some(if rt.from_master { dim } else { 1.0 });
     }
@@ -353,6 +354,13 @@ pub fn prepare(
 /// anyway; its compile is then left to first use, as before.
 fn warmed(ready: bool, warming_for: Duration) -> bool {
     ready || warming_for > WARM_LIMIT
+}
+
+/// Whether the scene steps this frame: in use, or warming and not bypassed.
+/// Bypass holds the rig still, so a bypassed rig that loads waits to warm
+/// until it's let go; until then it has no look, and sends nothing.
+fn steps(active: bool, warming: bool, bypass: bool) -> bool {
+    active || (warming && !bypass)
 }
 
 const WARM_LIMIT: Duration = Duration::from_secs(20);
@@ -419,6 +427,8 @@ fn load(rt: &mut SpatialRuntime, path: &str, projectors: Vec<String>) {
     rt.preview = None;
     rt.patch = None;
     rt.error = None;
+    // A new scene's look is yet to be sampled, from nothing bound yet.
+    (rt.from_master, rt.look_dim) = (false, None);
     if path.trim().is_empty() {
         return;
     }
@@ -695,6 +705,33 @@ mod tests {
         assert!(frames.is_some(), "warmed within 600 frames at rest");
         let scene = rt.scene.as_mut().expect("loaded").get_mut().unwrap();
         assert!(scene.ready(), "ready, not given up on");
+        // Then it rests: the probes, which a step evaluates, stand still.
+        let evaluated = scene.probes().completed_frame();
+        for _ in 0..10 {
+            prepare(&mut rt, &stage, &device, &queue, 0.0, 1.0);
+        }
+        let scene = rt.scene.as_mut().unwrap().get_mut().unwrap();
+        assert_eq!(
+            scene.probes().completed_frame(),
+            evaluated,
+            "at rest, it rests"
+        );
+    }
+
+    /// The policy #51's GPU test exercises, checked where there's no GPU: a
+    /// rig that loads steps until warm, in use or not, unless it's bypassed.
+    #[test]
+    fn a_rig_warms_as_it_loads_unless_bypassed() {
+        assert!(steps(false, true, false), "warming at rest steps");
+        assert!(!steps(false, true, true), "bypass holds it still");
+        assert!(steps(true, false, false), "in use steps");
+        assert!(!steps(false, false, false), "warm and unused rests");
+        assert!(!warmed(false, Duration::from_secs(1)));
+        assert!(warmed(true, Duration::ZERO));
+        assert!(
+            warmed(false, WARM_LIMIT + Duration::from_secs(1)),
+            "gives up"
+        );
     }
 
     /// The bug (#38): Master Dim scales only what mixes into the master, so a
