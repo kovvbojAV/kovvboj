@@ -423,9 +423,12 @@ mod tests {
             !universes.lock().unwrap().is_empty(),
             "a run holds its universes"
         );
-        std::thread::sleep(UNATTENDED / 2);
-        tab.pump();
-        std::thread::sleep(UNATTENDED / 2);
+        // Drawn every 100 ms for longer than it may go undrawn, it runs on.
+        let drawn = Instant::now();
+        while drawn.elapsed() < UNATTENDED * 3 / 2 {
+            tab.pump();
+            std::thread::sleep(Duration::from_millis(100));
+        }
         assert!(tab.run.lock().unwrap().is_some(), "drawn, it runs on");
         std::thread::sleep(UNATTENDED * 2);
         assert!(tab.run.lock().unwrap().is_none(), "undrawn, it stops");
