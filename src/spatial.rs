@@ -114,7 +114,8 @@ pub struct SpatialRuntime {
     /// When the STAGE 3D view was last drawn. The UI stamps it.
     pub view_seen: Option<Instant>,
     /// Whether the rig steps and renders this frame. See [`in_use`]. Its DMX
-    /// goes out regardless: held still, the probes hold the last look.
+    /// goes out regardless: held still, the probes hold the last look. A rig
+    /// that just loaded also steps, unrendered, while it warms (see [`steps`]).
     active: bool,
     /// Whether the picture bound is the master, which the mixer has dimmed.
     from_master: bool,
@@ -122,6 +123,8 @@ pub struct SpatialRuntime {
     /// sampled at from the master, or none (1) from a deck, a layer or the
     /// generated fallback. See [`SpatialRuntime::dim_factor`].
     look_dim: Option<f32>,
+    /// Since when a rig that just loaded has been stepping until it's ready.
+    warming: Option<Instant>,
 }
 
 /// How long the 3D view counts as on screen after it was last drawn. The UI
@@ -272,16 +275,19 @@ pub fn prepare(
 ) {
     let config = &stage.spatial;
     let projectors = scene_projectors(stage);
-    match reload(
+    let loaded = match reload(
         &rt.loaded,
         &rt.loaded_projectors,
         &config.model_path,
         &projectors,
     ) {
-        Reload::None => {}
-        Reload::Rename if rename(rt, &projectors) => {}
-        Reload::Rename | Reload::Rebuild => load(rt, &config.model_path, projectors),
-    }
+        Reload::None => false,
+        Reload::Rename if rename(rt, &projectors) => false,
+        Reload::Rename | Reload::Rebuild => {
+            load(rt, &config.model_path, projectors);
+            true
+        }
+    };
     rt.active = rt.scene.is_some() && in_use(stage, rt.view_seen, Instant::now());
     let Some(scene) = rt.scene.as_mut() else {
         return;
@@ -322,13 +328,42 @@ pub fn prepare(
         rt.fixtures = patch_rows(&bars, start, footprint);
         rt.patch = Some(wanted);
     }
-    // Idle, Bevy and its task-pool threads cost ~half the app's CPU for a
-    // picture nobody sees. Loaded and patched still, so it wakes in a frame.
-    if rt.active {
+    if loaded {
+        rt.warming = Some(Instant::now());
+    }
+    if steps(rt.active, rt.warming.is_some(), config.bypass) {
         scene.update(device, queue, show_time_seconds);
         rt.look_dim = Some(if rt.from_master { dim } else { 1.0 });
     }
+    if rt
+        .warming
+        .is_some_and(|since| warmed(scene.ready(), since.elapsed()))
+    {
+        rt.warming = None;
+    }
 }
+
+/// Whether a rig that just loaded can rest. Idle, Bevy and its task-pool
+/// threads cost ~half the app's CPU for a picture nobody sees, so the rig rests
+/// until something uses it. But Bevy loads the model in the background and
+/// compiles each pipeline the first time it draws: a rig loaded at rest and
+/// first looked at mid-show stalled every output for that compile, 90 ms to
+/// 1.8 s on the sample LED cube (#51). So it steps as it loads, a frame at a
+/// time, until the scene is `ready`.
+/// ponytail: gives up after `WARM_LIMIT`, so a model that never settles rests
+/// anyway; its compile is then left to first use, as before.
+fn warmed(ready: bool, warming_for: Duration) -> bool {
+    ready || warming_for > WARM_LIMIT
+}
+
+/// Whether the scene steps this frame: in use, or warming and not bypassed.
+/// Bypass holds the rig still, so a bypassed rig that loads waits to warm
+/// until it's let go; until then it has no look, and sends nothing.
+fn steps(active: bool, warming: bool, bypass: bool) -> bool {
+    active || (warming && !bypass)
+}
+
+const WARM_LIMIT: Duration = Duration::from_secs(20);
 
 /// What a change to the model or to the scene's projectors asks of it.
 #[derive(Debug, PartialEq)]
@@ -392,6 +427,8 @@ fn load(rt: &mut SpatialRuntime, path: &str, projectors: Vec<String>) {
     rt.preview = None;
     rt.patch = None;
     rt.error = None;
+    // A new scene's look is yet to be sampled, from nothing bound yet.
+    (rt.from_master, rt.look_dim) = (false, None);
     if path.trim().is_empty() {
         return;
     }
@@ -628,6 +665,75 @@ pub const VIEW_ASPECT: f32 = VIEW[0] as f32 / VIEW[1] as f32;
 mod tests {
     use super::*;
 
+    /// The bug (#51): a rig loaded at rest took its first steps, and with them
+    /// every pipeline compile, the first time it was used mid-show. It now
+    /// steps as it loads until the scene is ready, at rest throughout, then
+    /// rests. GPU test: opt in with `RUSTJAY_GPU_TESTS=1`, as the engine's are.
+    #[test]
+    fn a_rig_loaded_at_rest_is_ready_before_it_is_used() {
+        if std::env::var("RUSTJAY_GPU_TESTS").as_deref() != Ok("1") {
+            eprintln!("RUSTJAY_GPU_TESTS != 1, skipping the rig GPU test");
+            return;
+        }
+        fn now<F: std::future::Future>(f: F) -> F::Output {
+            let mut f = std::pin::pin!(f);
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            loop {
+                if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                    return v;
+                }
+            }
+        }
+        let instance = wgpu::Instance::default();
+        let adapter = now(instance.request_adapter(&Default::default())).expect("an adapter");
+        let (device, queue) = now(adapter.request_device(&Default::default())).expect("a device");
+        remember_gpu(&rustjay_core::GpuContext {
+            instance: &instance,
+            adapter: &adapter,
+            device: &device,
+            queue: &queue,
+        });
+        let mut stage = KovvbojStage::default();
+        stage.spatial.model_path =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/led-cube.gltf").into();
+        let mut rt = SpatialRuntime::default();
+        let frames = (1..=600).find(|_| {
+            prepare(&mut rt, &stage, &device, &queue, 0.0, 1.0);
+            assert!(!rt.active, "at rest throughout");
+            rt.warming.is_none()
+        });
+        assert!(frames.is_some(), "warmed within 600 frames at rest");
+        let scene = rt.scene.as_mut().expect("loaded").get_mut().unwrap();
+        assert!(scene.ready(), "ready, not given up on");
+        // Then it rests: the probes, which a step evaluates, stand still.
+        let evaluated = scene.probes().completed_frame();
+        for _ in 0..10 {
+            prepare(&mut rt, &stage, &device, &queue, 0.0, 1.0);
+        }
+        let scene = rt.scene.as_mut().unwrap().get_mut().unwrap();
+        assert_eq!(
+            scene.probes().completed_frame(),
+            evaluated,
+            "at rest, it rests"
+        );
+    }
+
+    /// The policy #51's GPU test exercises, checked where there's no GPU: a
+    /// rig that loads steps until warm, in use or not, unless it's bypassed.
+    #[test]
+    fn a_rig_warms_as_it_loads_unless_bypassed() {
+        assert!(steps(false, true, false), "warming at rest steps");
+        assert!(!steps(false, true, true), "bypass holds it still");
+        assert!(steps(true, false, false), "in use steps");
+        assert!(!steps(false, false, false), "warm and unused rests");
+        assert!(!warmed(false, Duration::from_secs(1)));
+        assert!(warmed(true, Duration::ZERO));
+        assert!(
+            warmed(false, WARM_LIMIT + Duration::from_secs(1)),
+            "gives up"
+        );
+    }
+
     /// The bug (#38): Master Dim scales only what mixes into the master, so a
     /// rig on a deck, a layer or the fallback stayed lit at Dim 0. Its DMX is
     /// now scaled by the dim not already in its look, so a held look (the rig
@@ -661,6 +767,9 @@ mod tests {
         }
     }
 
+    /// Bars pack back to back and never split while they fit in a universe;
+    /// a bar longer than a universe starts where its first pixel fits and
+    /// runs on a pixel at a time.
     #[test]
     fn patch_rows_pack_bars_whole_and_run_long_ones_on() {
         let bar = |n| ("LED".to_string(), n);
