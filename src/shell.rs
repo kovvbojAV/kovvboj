@@ -717,7 +717,7 @@ impl AnyEguiShell for KovvbojShell {
         // LED-map tab, which needs `webcam`.)
         #[cfg(all(feature = "projection", feature = "webcam"))]
         if let Some(state) = app_state.downcast_mut::<crate::KovvbojAppState>() {
-            state.calibrating_universes = self.ledmap.universes();
+            state.calibrating_universes = Some(self.ledmap.universes());
         }
 
         self.splash(ui.ctx());

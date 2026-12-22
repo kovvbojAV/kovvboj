@@ -9,7 +9,6 @@ use rustjay_engine::prelude::AnyEguiShell;
 #[test]
 fn hiding_calibrate_from_the_view_menu_stops_the_run() {
     let mut shell = KovvbojShell::new();
-    shell.ledmap.start_offline();
     let mut app = crate::KovvbojAppState::default();
     let mut engine = EngineState::default();
     engine.audio.enabled = false;
@@ -18,9 +17,14 @@ fn hiding_calibrate_from_the_view_menu_stops_the_run() {
     let mut frame = |shell: &mut KovvbojShell| {
         let mut out = ctx.run_ui(Default::default(), |ui| shell.draw(ui, &mut app, &mut host));
         out.textures_delta.clear(); // no renderer here, as egui asks
-        app.calibrating_universes.clone()
+        app.calibrating_universes
+            .as_ref()
+            .map(|u| u.lock().unwrap().clone())
+            .unwrap_or_default()
     };
     shell.show_calibrate = true;
+    frame(&mut shell); // the first frame's set-up, before the run starts its clock
+    shell.ledmap.start_offline();
     assert!(!frame(&mut shell).is_empty(), "a run holds its universes");
     shell.show_calibrate = false; // what unticking the menu item does
     assert!(
