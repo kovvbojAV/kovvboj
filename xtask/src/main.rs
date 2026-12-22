@@ -193,7 +193,7 @@ const BUDGET: usize = 1500;
 const OVER_BUDGET: &[(&str, usize)] = &[
     ("src/ui/mod.rs", 8796),
     ("src/lib.rs", 6368),
-    ("src/stage/mod.rs", 2378),
+    ("src/stage/mod.rs", 2011),
     ("src/shell.rs", 2224),
 ];
 
