@@ -1361,6 +1361,9 @@ pub struct SourceSync {
     /// [`KovvbojSurfacesStage`]. Headless outputs use the single-source fields
     /// above. `version` is bumped when this changes.
     pub layers: Vec<SurfaceLayer>,
+    /// Master Dim, for the surfaces drawn from a layer's own texture, which
+    /// the mixer doesn't dim (#60). Read each frame; not part of `version`.
+    pub dim: f32,
 }
 
 #[cfg(feature = "projection")]
@@ -1375,6 +1378,7 @@ impl Default for SourceSync {
             uv_offset: [0.0, 0.0],
             uv_crop: [0.0, 0.0, 1.0, 1.0],
             layers: Vec::new(),
+            dim: 1.0,
         }
     }
 }
@@ -1602,7 +1606,7 @@ impl rustjay_projection::ProjectionStage for KovvbojSurfacesStage {
         output: &wgpu::TextureView,
         output_size: [u32; 2],
     ) {
-        {
+        let dim = {
             let g = self.sync.lock().unwrap_or_else(|e| e.into_inner());
             if self.last_version != Some(g.version) {
                 self.last_version = Some(g.version);
@@ -1628,9 +1632,14 @@ impl rustjay_projection::ProjectionStage for KovvbojSurfacesStage {
                     self.slots[i].0.inner.set_uv_crop(ctx.queue, &layer.uv_crop);
                 }
             }
-        }
+            g.dim
+        };
 
         for (i, (warp, view)) in self.slots.iter_mut().enumerate() {
+            // A surface on a layer draws it before the mixer's dim (#60). Set
+            // every frame: a rebuilt warp starts at no gain.
+            let gain = if view.is_some() { dim } else { 1.0 };
+            warp.inner.set_gain(ctx.queue, gain);
             let source = view.as_deref().unwrap_or(input);
             if i == 0 {
                 warp.inner

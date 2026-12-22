@@ -371,3 +371,105 @@ impl rustjay_projection::ProjectionStage for DeckPopoutStage {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{KovvbojSurfacesStage, SourceSync, SurfaceLayer};
+    use std::sync::{Arc, Mutex};
+
+    fn now<F: std::future::Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                return v;
+            }
+        }
+    }
+
+    /// The bug (#60): Master Dim scales what mixes into the master, but a
+    /// projector surface on a layer draws that layer's own texture, so it
+    /// stayed lit at Dim 0. It's dimmed on its way out now, and a surface on
+    /// the master, which the mixer has dimmed already, isn't dimmed twice.
+    /// GPU test: opt in with `RUSTJAY_GPU_TESTS=1`, as the engine's are.
+    #[test]
+    fn master_dim_reaches_a_projector_surface_on_a_layer_once() {
+        if std::env::var("RUSTJAY_GPU_TESTS").as_deref() != Ok("1") {
+            eprintln!("RUSTJAY_GPU_TESTS != 1, skipping the surface dim GPU test");
+            return;
+        }
+        let instance = wgpu::Instance::default();
+        let adapter = now(instance.request_adapter(&Default::default())).expect("an adapter");
+        let (device, queue) = now(adapter.request_device(&Default::default())).expect("a device");
+        let format = rustjay_core::working_format();
+        let texture = |bgra: [u8; 4]| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 8,
+                    height: 8,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                texture.as_image_copy(),
+                &bgra.repeat(64),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(32),
+                    rows_per_image: None,
+                },
+                texture.size(),
+            );
+            let view = Arc::new(texture.create_view(&Default::default()));
+            (texture, view)
+        };
+        let (master_texture, master) = texture([100, 100, 100, 255]);
+        let (_layer_texture, layer) = texture([200, 150, 100, 255]);
+        let draw = |view: Option<Arc<wgpu::TextureView>>, dim: f32| {
+            let sync = SourceSync {
+                layers: vec![SurfaceLayer {
+                    view,
+                    ..Default::default()
+                }],
+                dim,
+                ..Default::default()
+            };
+            let stage = KovvbojSurfacesStage::new(format, Arc::new(Mutex::new(sync)));
+            let mut out =
+                rustjay_projection::HeadlessOutput::new(&device, 8, 8, vec![Box::new(stage)]);
+            out.render(&device, &queue, &master, Some(&master_texture), [8, 8]);
+            let start = std::time::Instant::now();
+            while out.latest_frame().is_none() && start.elapsed().as_secs() < 5 {
+                out.poll_readback(&device);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let px = out.latest_frame().expect("a readback");
+            [px[0], px[1], px[2], px[3]]
+        };
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1);
+        let dark = draw(Some(layer.clone()), 0.0);
+        assert_eq!(
+            dark,
+            [0, 0, 0, 255],
+            "a surface on a layer is dark at Dim 0"
+        );
+        let half = draw(Some(layer.clone()), 0.5);
+        assert!(
+            near(half, [100, 75, 50, 255]),
+            "and half at Dim 0.5: {half:?}"
+        );
+        let master = draw(None, 0.0);
+        assert_eq!(
+            master,
+            [100, 100, 100, 255],
+            "the master's isn't dimmed twice"
+        );
+    }
+}
