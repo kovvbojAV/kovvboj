@@ -4947,10 +4947,8 @@ impl EffectPlugin for KovvbojRootPlugin {
                     }
                 }
 
+                // Ticked or not: an unticked projector's window can still be up (#60).
                 for (i, proj) in stage.projectors.iter().enumerate() {
-                    if !proj.enabled {
-                        continue;
-                    }
                     sync_surface_layers(&stage.source_syncs[i], &stage.surfaces_for(proj), &mixer);
                 }
 

@@ -401,7 +401,8 @@ mod tests {
         let instance = wgpu::Instance::default();
         let adapter = now(instance.request_adapter(&Default::default())).expect("an adapter");
         let (device, queue) = now(adapter.request_device(&Default::default())).expect("a device");
-        let format = rustjay_core::working_format();
+        // The headless output's own format, whatever the working one is.
+        let format = wgpu::TextureFormat::Bgra8Unorm;
         let texture = |bgra: [u8; 4]| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: None,

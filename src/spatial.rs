@@ -587,8 +587,8 @@ pub fn render(
         SpatialSource::Projectors => (None, FULL_CROP),
     };
     let use_projectors = config.source == SpatialSource::Projectors;
-    // ponytail: projectors count as the master, as a projector showing a layer
-    // surface isn't dimmed yet (#60).
+    // The projectors' light counts as the master's: a projector's surfaces
+    // are dimmed on the way out, a layer's by its gain (#60).
     *from_master = use_projectors
         || (source.zip(mixer.master_output())).is_some_and(|(s, m)| std::ptr::eq(s, m));
     scene.use_projectors(use_projectors);
