@@ -2629,9 +2629,10 @@ fn sync_surface_layers(
     mixer: &Mixer,
 ) {
     use crate::stage::{SurfaceLayer, SurfaceSource};
-    let Ok(mut g) = sync.lock() else {
-        return;
-    };
+    let Ok(mut g) = sync.lock() else { return };
+    // Read every frame, not part of `version`: a surface on a layer draws it
+    // before the mixer's dim, so the stage applies it (#60).
+    g.dim = mixer.master_dim.clamp(0.0, 1.0);
     let layers: Vec<SurfaceLayer> = surfaces
         .iter()
         .enumerate()
@@ -4946,10 +4947,8 @@ impl EffectPlugin for KovvbojRootPlugin {
                     }
                 }
 
+                // Ticked or not: an unticked projector's window can still be up (#60).
                 for (i, proj) in stage.projectors.iter().enumerate() {
-                    if !proj.enabled {
-                        continue;
-                    }
                     sync_surface_layers(&stage.source_syncs[i], &stage.surfaces_for(proj), &mixer);
                 }
 
