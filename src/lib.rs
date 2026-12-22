@@ -418,7 +418,7 @@ pub struct KovvbojAppState {
     /// outputs leave to it. Set by the shell every frame; empty when idle.
     #[serde(skip)]
     #[cfg(feature = "projection")]
-    pub calibrating_universes: Vec<u16>,
+    pub calibrating_universes: Option<std::sync::Arc<std::sync::Mutex<Vec<u16>>>>,
     /// The LED surface's pixel sampler, while a lighting output carries it.
     #[serde(skip)]
     #[cfg(feature = "projection")]
@@ -1217,7 +1217,7 @@ impl Default for KovvbojAppState {
             #[cfg(feature = "projection")]
             led_sampler: None,
             #[cfg(feature = "projection")]
-            calibrating_universes: Vec::new(),
+            calibrating_universes: None,
             #[cfg(feature = "projection")]
             lighting_senders: std::collections::HashMap::new(),
             #[cfg(feature = "projection")]
@@ -4581,10 +4581,13 @@ impl EffectPlugin for KovvbojRootPlugin {
                                 // fight it.
                                 // ponytail: sACN outputs only — Art-Net's
                                 // numbering against sACN's is the node's call.
-                                if lo.output_type == OutputType::Sacn
-                                    && !state.calibrating_universes.is_empty()
+                                let calibrating = state.calibrating_universes.as_ref();
+                                let skip = calibrating.map(|u| u.lock().unwrap().clone());
+                                if let Some(skip) =
+                                    skip.filter(|_| lo.output_type == OutputType::Sacn)
+                                    && !skip.is_empty()
                                 {
-                                    frame = without_universes(&frame, &state.calibrating_universes);
+                                    frame = without_universes(&frame, &skip);
                                 }
                                 state.lighting_last_frames.insert(sampler_id, frame.clone());
                                 if let Some(sender) = state.lighting_senders.get(&sampler_id) {

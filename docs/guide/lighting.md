@@ -96,7 +96,10 @@ subtract it, and after that only the flashing LED shows up. Then it lights
 the LEDs one at a time and records where each appears. Keep the camera and
 the strips still until it finishes. It saves the map to the output file.
 
-Closing the window stops a calibration that's still running.
+Closing the window stops a calibration that's still running, and so does
+anything that keeps it from being drawn for a second: closing KOVVBOJ's main
+window on macOS (which only hides it), or a dialog that holds the app up. The
+strip goes dark, and you start it again.
 
 Calibration sends its flashes on its own, over sACN multicast. While it runs,
 sACN lighting outputs leave the universes it flashes alone, so nothing fights

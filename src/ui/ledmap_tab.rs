@@ -6,9 +6,9 @@
 //! [`LedMapTab::pump`]; the calibration logic is `rustjay-ledmap`. See
 //! `crates/rustjay-ledmap/DESIGN.md`.
 
-use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustjay_engine::prelude::*;
 use rustjay_io::{WebcamCapture, WebcamFrame};
@@ -22,6 +22,24 @@ struct Run {
     _cam: Option<WebcamCapture>, // kept alive; dropping it stops capture
     rx: Receiver<WebcamFrame>,
     session: CalibrationSession,
+    started: Instant,
+    /// When its window last drew it, which is what advances it.
+    pumped: Instant,
+}
+
+const CALIBRATING: &str = "Calibrating…";
+
+/// How long a run goes undrawn before it stops itself. See [`LedMapTab::began`].
+const UNATTENDED: Duration = Duration::from_secs(1);
+
+/// End a run: blackout, and let its universes go back to the lighting outputs.
+fn halt(run: &mut Option<Run>, universes: &Mutex<Vec<u16>>) -> Option<Run> {
+    let run = run.take();
+    if let Some(run) = &run {
+        run.dmx.submit(run.session.blackout());
+    }
+    universes.lock().unwrap().clear();
+    run
 }
 
 /// Calibration tab state: config + the optional live run.
@@ -40,7 +58,10 @@ pub struct LedMapTab {
     status: String,
     saved_path: Option<String>,
 
-    run: Mutex<Option<Run>>,
+    run: Arc<Mutex<Option<Run>>>,
+    /// The universes a running calibration flashes, empty when idle. Shared
+    /// with the lighting outputs, which leave them to it.
+    universes: Arc<Mutex<Vec<u16>>>,
 }
 
 impl Default for LedMapTab {
@@ -58,7 +79,8 @@ impl Default for LedMapTab {
             out_path: "./ledmap.json".into(),
             status: "Idle".into(),
             saved_path: None,
-            run: Mutex::new(None),
+            run: Arc::default(),
+            universes: Arc::default(),
         }
     }
 }
@@ -113,9 +135,12 @@ impl LedMapTab {
             _cam: Some(cam),
             rx,
             session,
+            started: Instant::now(),
+            pumped: Instant::now(),
         });
+        self.began();
         self.saved_path = None;
-        self.status = "Calibrating…".into();
+        self.status = CALIBRATING.into();
     }
 
     /// A run with no camera that sends nowhere, for tests of what stops it.
@@ -138,15 +163,51 @@ impl LedMapTab {
             _cam: None,
             rx: std::sync::mpsc::channel().1,
             session: CalibrationSession::with_background_subtraction(cal, self.hold_frames),
+            started: Instant::now(),
+            pumped: Instant::now(),
+        });
+        self.began();
+    }
+
+    /// A run has begun: claim its universes from the lighting outputs, and
+    /// see that it's still drawn. A run only advances while its window draws
+    /// it, and a window can stop being drawn where the shell can't see:
+    /// macOS hides the control window when it's closed, and the shell isn't
+    /// drawn at all (#63). That left one LED lit and its universes held, so a
+    /// run undrawn for [`UNATTENDED`] stops itself.
+    /// ponytail: a watcher thread a run; it ends with the run.
+    fn began(&mut self) {
+        *self.universes.lock().unwrap() = self.run_universes();
+        let (run, universes) = (Arc::clone(&self.run), Arc::clone(&self.universes));
+        let started = run.lock().unwrap().as_ref().map(|r| r.started);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(UNATTENDED / 4);
+                let mut guard = run.lock().unwrap();
+                match guard.as_ref() {
+                    Some(r) if Some(r.started) == started => {
+                        if r.pumped.elapsed() > UNATTENDED {
+                            halt(&mut guard, &universes);
+                            log::warn!("[LED] calibration undrawn for {UNATTENDED:?}: stopped");
+                            return;
+                        }
+                    }
+                    // Stopped, or a new run with its own watcher.
+                    _ => return,
+                }
+            }
         });
     }
 
-    /// The universes a running calibration flashes; empty when idle.
+    /// The universes a running calibration flashes, empty when idle: shared,
+    /// so a run that stops itself lets them go without the shell drawing.
     #[cfg(feature = "projection")]
-    pub(crate) fn universes(&self) -> Vec<u16> {
-        if self.run.lock().unwrap().is_none() {
-            return Vec::new();
-        }
+    pub(crate) fn universes(&self) -> Arc<Mutex<Vec<u16>>> {
+        Arc::clone(&self.universes)
+    }
+
+    /// The universes a run started now would flash.
+    fn run_universes(&self) -> Vec<u16> {
         let mut universes: Vec<u16> = rustjay_lighting::segment_spans(
             "",
             "",
@@ -165,8 +226,7 @@ impl LedMapTab {
     /// Stop and blackout the strip without exporting. A no-op when idle, so
     /// closing the window does not overwrite a finished run's status.
     pub(crate) fn stop(&mut self) {
-        if let Some(run) = self.run.lock().unwrap().take() {
-            run.dmx.submit(run.session.blackout());
+        if halt(&mut self.run.lock().unwrap(), &self.universes).is_some() {
             self.status = "Stopped".into();
         }
     }
@@ -178,6 +238,7 @@ impl LedMapTab {
         let Some(run) = guard.as_mut() else {
             return (0, 0, false, false);
         };
+        run.pumped = Instant::now();
 
         // Skip stale frames; only the most recent matters.
         let mut newest: Option<WebcamFrame> = None;
@@ -200,10 +261,7 @@ impl LedMapTab {
     fn finish_and_save(&mut self) {
         let map = {
             let mut guard = self.run.lock().unwrap();
-            guard.take().map(|run| {
-                run.dmx.submit(run.session.blackout());
-                run.session.finish(now_stamp())
-            })
+            halt(&mut guard, &self.universes).map(|run| run.session.finish(now_stamp()))
         };
         if let Some(map) = map {
             match map.save(&self.out_path) {
@@ -223,6 +281,9 @@ impl AnyEguiTab for LedMapTab {
     }
 
     fn draw(&mut self, ui: &mut egui::Ui, _app: &mut dyn std::any::Any, _engine: &mut EngineState) {
+        if self.status == CALIBRATING && self.run.lock().unwrap().is_none() {
+            self.status = "Stopped: it wasn't drawn for a second".into();
+        }
         ui.heading("LED Calibration");
         ui.label(
             egui::RichText::new("Flash a strip, capture per-LED positions, export ledmap.json")
@@ -343,4 +404,37 @@ fn now_stamp() -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     secs.to_string()
+}
+
+#[cfg(all(test, feature = "projection"))]
+mod tests {
+    use super::*;
+
+    /// The bug (#63): macOS hides the control window when it's closed, and
+    /// the shell isn't drawn, so a run neither advanced nor stopped. One LED
+    /// stayed lit, and the lighting outputs left its universes dark. A run
+    /// nothing draws now stops itself and lets its universes go.
+    #[test]
+    fn a_run_nothing_draws_stops_itself_and_lets_its_universes_go() {
+        let mut tab = LedMapTab::default();
+        tab.start_offline();
+        let universes = tab.universes();
+        assert!(
+            !universes.lock().unwrap().is_empty(),
+            "a run holds its universes"
+        );
+        // Drawn every 100 ms for longer than it may go undrawn, it runs on.
+        let drawn = Instant::now();
+        while drawn.elapsed() < UNATTENDED * 3 / 2 {
+            tab.pump();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(tab.run.lock().unwrap().is_some(), "drawn, it runs on");
+        std::thread::sleep(UNATTENDED * 2);
+        assert!(tab.run.lock().unwrap().is_none(), "undrawn, it stops");
+        assert!(
+            universes.lock().unwrap().is_empty(),
+            "and lets its universes go"
+        );
+    }
 }
