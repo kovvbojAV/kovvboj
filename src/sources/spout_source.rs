@@ -119,16 +119,20 @@ impl EffectInstance for SpoutSource {
             .pixels()
             .map(|p| w > 0 && h > 0 && p.len() == (w * h * 4) as usize)
             .unwrap_or(false);
-        let what = format!("Spout {}", self.sender_name);
-        if have_frame
-            && super::frame_fits(
+        let fits = have_frame && {
+            let what = format!("Spout {}", self.sender_name);
+            super::frame_fits(
                 &ctx.device.limits(),
                 engine,
                 &what,
                 (w, h),
                 &mut self.refused,
             )
-        {
+        };
+        if have_frame && !fits {
+            (self.texture, self.view) = (None, None);
+        }
+        if fits {
             self.ensure_texture(ctx.device, w, h);
             if let (Some(texture), Some(pixels)) = (self.texture.as_ref(), self.receiver.pixels()) {
                 ctx.queue.write_texture(
@@ -153,6 +157,9 @@ impl EffectInstance for SpoutSource {
             }
         }
 
+        if self.view.is_none() && self.refused.is_some() {
+            super::clear(ctx.encoder, target.view);
+        }
         // texture persists between frames, so we keep showing the last frame
         // even when no new one arrived this tick.
         if let Some(ref view) = self.view {

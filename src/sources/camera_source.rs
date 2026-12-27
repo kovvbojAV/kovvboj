@@ -321,9 +321,16 @@ impl EffectInstance for CameraSource {
             };
 
             let limits = ctx.device.limits();
-            if let Some(frame) = new_frame
-                && super::frame_fits(&limits, engine, "Camera", (w, h), &mut self.refused)
-            {
+            let fits = new_frame.is_some() && {
+                let what = format!("Camera {}", self.device_index);
+                super::frame_fits(&limits, engine, &what, (w, h), &mut self.refused)
+            };
+            if new_frame.is_some() && !fits {
+                (self.texture, self.bind_group) = (None, None);
+            }
+            // A frame shorter than its size says (a format the capture loop
+            // doesn't decode) would overrun the upload and panic.
+            if let Some(frame) = new_frame.filter(|f| fits && f.len() == (w * h * 4) as usize) {
                 self.ensure_texture(ctx.device, w, h);
                 if let Some(ref texture) = self.texture {
                     ctx.queue.write_texture(
@@ -349,6 +356,9 @@ impl EffectInstance for CameraSource {
             }
         }
 
+        if self.bind_group.is_none() && self.refused.is_some() {
+            super::clear(ctx.encoder, target.view);
+        }
         if let Some(ref bind_group) = self.bind_group {
             let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("CameraSource Pass"),

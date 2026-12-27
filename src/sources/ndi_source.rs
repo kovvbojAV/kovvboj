@@ -216,19 +216,7 @@ impl EffectInstance for NdiSource {
             // Refused: cleared every frame, so neither the last frame that fit
             // nor the layer's effects run on their own output stays up.
             if self.refused.is_some() {
-                ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("NdiSource refused"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target.view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                });
+                super::clear(ctx.encoder, target.view);
             }
             return;
         };

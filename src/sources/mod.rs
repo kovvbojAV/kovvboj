@@ -171,13 +171,32 @@ pub use watcher::ShaderWatcher;
 /// wgpu validation panic on the render thread (#66).
 pub(crate) fn oversize(limits: &wgpu::Limits, what: &str, (w, h): (u32, u32)) -> Option<String> {
     let max = limits.max_texture_dimension_2d;
-    (w > max || h > max)
-        .then(|| format!("{what} is {w}×{h}, past this GPU's {max} px texture limit"))
+    (!rustjay_render::texture::fits(limits, w, h))
+        .then(|| format!("{what} is {w}×{h}, outside this GPU's 1–{max} px texture limit"))
 }
 
-/// Whether a frame of `size` can be uploaded. One that can't isn't, so the
-/// layer holds its last frame, and the user is told once a size: `refused`
-/// keeps the size last said.
+/// Clear a layer whose input is refused: it shows nothing, not the last
+/// frame of whatever it showed before, nor its effects run on their own
+/// output (the channel's texture persists between frames).
+pub(crate) fn clear(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("refused input"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    });
+}
+
+/// Whether a frame of `size` can be uploaded. One that can't isn't: the
+/// caller drops its texture and [`clear`]s the layer, and the user is told
+/// once a size (`refused` keeps the size last said).
 pub(crate) fn frame_fits(
     limits: &wgpu::Limits,
     engine: &rustjay_core::EngineState,

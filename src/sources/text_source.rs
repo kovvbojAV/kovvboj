@@ -313,6 +313,16 @@ impl TextSource {
         if !self.ensure_atlas() {
             return;
         }
+        let atlas = self.atlas.as_ref().expect("ensured above");
+        // An atlas image, or the glyphs of a long string of distinct
+        // characters, can outgrow the GPU's textures (#66): show nothing.
+        if let Some(why) =
+            super::oversize(&device.limits(), "Text atlas", (atlas.width, atlas.height))
+        {
+            log::error!("[Text] {why}");
+            (self.bind_group, self.instances, self.glyph_count) = (None, None, 0);
+            return;
+        }
         if self.atlas_dirty || self.bind_group.is_none() {
             self.upload_atlas(device, queue);
         }
@@ -666,5 +676,34 @@ mod tests {
     fn the_glyph_shader_parses() {
         wgpu::naga::front::wgsl::parse_str(include_str!("text.wgsl"))
             .expect("text.wgsl must be valid WGSL");
+    }
+}
+
+#[cfg(test)]
+mod oversize_tests {
+    use super::*;
+    use crate::sources::image_source::tests::now;
+
+    /// An atlas image past the GPU's texture limit shows nothing, rather
+    /// than a validation panic on the render thread (#66).
+    #[test]
+    fn an_atlas_too_big_for_the_gpu_shows_nothing() {
+        if std::env::var("RUSTJAY_GPU_TESTS").as_deref() != Ok("1") {
+            eprintln!("RUSTJAY_GPU_TESTS != 1, skipping the oversized atlas GPU test");
+            return;
+        }
+        let instance = wgpu::Instance::default();
+        let adapter = now(instance.request_adapter(&Default::default())).expect("an adapter");
+        let (device, queue) = now(adapter.request_device(&Default::default())).expect("a device");
+        let width = device.limits().max_texture_dimension_2d + 1;
+        let dir = std::env::temp_dir().join(format!("kv-atlas-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sheet.png");
+        image::RgbaImage::new(width, 16).save(&path).unwrap();
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let mut text = TextSource::new(&device, format, Some(&path), Some("A"));
+        text.prepare(&EngineState::new(), &device, &queue);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(text.glyph_count, 0, "an oversized atlas drew glyphs");
     }
 }

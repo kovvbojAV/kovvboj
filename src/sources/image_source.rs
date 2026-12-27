@@ -211,10 +211,10 @@ impl EffectInstance for ImageSource {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn now<F: std::future::Future>(f: F) -> F::Output {
+    pub(crate) fn now<F: std::future::Future>(f: F) -> F::Output {
         let mut f = std::pin::pin!(f);
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         loop {

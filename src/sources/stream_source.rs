@@ -26,6 +26,8 @@ pub struct StreamSource {
     last_playing: bool,
     /// The frame size last refused as too big for this GPU, once said.
     refused: Option<(u32, u32)>,
+    /// The URL, for notices.
+    url: String,
 }
 
 impl StreamSource {
@@ -139,6 +141,7 @@ impl StreamSource {
             playing_key: String::new(),
             last_playing: true,
             refused: None,
+            url: url.to_string(),
         })
     }
 
@@ -217,7 +220,9 @@ impl EffectInstance for StreamSource {
 
         if let Some(frame) = self.decoder.decode_frame() {
             let size = (frame.width, frame.height);
-            if !super::frame_fits(&device.limits(), engine, "Stream", size, &mut self.refused) {
+            let what = format!("Stream {}", self.url);
+            if !super::frame_fits(&device.limits(), engine, &what, size, &mut self.refused) {
+                (self.texture, self.bind_group) = (None, None);
                 return;
             }
             self.ensure_texture(device, frame.width, frame.height);
@@ -252,6 +257,9 @@ impl EffectInstance for StreamSource {
         target: RenderTarget<'_>,
         _engine: &EngineState,
     ) {
+        if self.bind_group.is_none() && self.refused.is_some() {
+            super::clear(ctx.encoder, target.view);
+        }
         if let Some(ref bind_group) = self.bind_group {
             let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("StreamSource Pass"),
