@@ -3965,11 +3965,11 @@ impl EffectPlugin for KovvbojRootPlugin {
 
                         // ── NDI sender ──────────────────────────────────────
                         let want_ndi = matches!(proj.output_type, OutputType::Ndi);
-                        let what = format!("NDI output {sender_name}");
-                        let running = sub.is_projector_ndi(idx);
+                        let key = ("projector", "NDI", i as u64);
+                        let now = (want_ndi, sub.is_projector_ndi(idx));
                         state
                             .senders
-                            .reconcile(&what, want_ndi, running, engine, |on| {
+                            .reconcile(key, &sender_name, now, engine, |on| {
                                 if on {
                                     sub.start_projector_ndi(idx, &sender_name)
                                 } else {
@@ -3982,11 +3982,11 @@ impl EffectPlugin for KovvbojRootPlugin {
                         #[cfg(target_os = "macos")]
                         {
                             let want_syphon = matches!(proj.output_type, OutputType::Syphon);
-                            let what = format!("Syphon output {sender_name}");
-                            let running = sub.is_projector_syphon(idx);
+                            let key = ("projector", "Syphon", i as u64);
+                            let now = (want_syphon, sub.is_projector_syphon(idx));
                             state
                                 .senders
-                                .reconcile(&what, want_syphon, running, engine, |on| {
+                                .reconcile(key, &sender_name, now, engine, |on| {
                                     if on {
                                         sub.start_projector_syphon(idx, &sender_name)
                                     } else {
@@ -4000,11 +4000,11 @@ impl EffectPlugin for KovvbojRootPlugin {
                         #[cfg(target_os = "windows")]
                         {
                             let want_spout = matches!(proj.output_type, OutputType::Spout);
-                            let what = format!("Spout output {sender_name}");
-                            let running = sub.is_projector_spout(idx);
+                            let key = ("projector", "Spout", i as u64);
+                            let now = (want_spout, sub.is_projector_spout(idx));
                             state
                                 .senders
-                                .reconcile(&what, want_spout, running, engine, |on| {
+                                .reconcile(key, &sender_name, now, engine, |on| {
                                     if on {
                                         sub.start_projector_spout(idx, &sender_name)
                                     } else {
@@ -4021,18 +4021,16 @@ impl EffectPlugin for KovvbojRootPlugin {
                             // Loopback devices must be pre-created (v4l2loopback);
                             // a blank field means /dev/video{10+idx} per projector.
                             let dev = crate::stage::v4l2_device_path(&proj.v4l2_device, 10 + idx);
-                            let what = format!("V4L2 output on {dev}");
-                            let running = sub.is_projector_v4l2(idx);
-                            state
-                                .senders
-                                .reconcile(&what, want_v4l2, running, engine, |on| {
-                                    if on {
-                                        sub.start_projector_v4l2(idx, &dev)
-                                    } else {
-                                        sub.stop_projector_v4l2(idx);
-                                        Ok(())
-                                    }
-                                });
+                            let key = ("projector", "V4L2", i as u64);
+                            let now = (want_v4l2, sub.is_projector_v4l2(idx));
+                            state.senders.reconcile(key, &dev, now, engine, |on| {
+                                if on {
+                                    sub.start_projector_v4l2(idx, &dev)
+                                } else {
+                                    sub.stop_projector_v4l2(idx);
+                                    Ok(())
+                                }
+                            });
                         }
 
                         // Report what is actually live this frame. Labels are kept
@@ -4094,11 +4092,11 @@ impl EffectPlugin for KovvbojRootPlugin {
                         }
 
                         let want_ndi = matches!(hl.output_type, OutputType::Ndi);
-                        let what = format!("NDI output {sender_name}");
-                        let running = sub.is_headless_ndi(idx);
+                        let key = ("headless", "NDI", i as u64);
+                        let now = (want_ndi, sub.is_headless_ndi(idx));
                         state
                             .senders
-                            .reconcile(&what, want_ndi, running, engine, |on| {
+                            .reconcile(key, &sender_name, now, engine, |on| {
                                 if on {
                                     sub.start_headless_ndi(idx, &sender_name)
                                 } else {
@@ -4110,11 +4108,11 @@ impl EffectPlugin for KovvbojRootPlugin {
                         #[cfg(target_os = "macos")]
                         {
                             let want_syphon = matches!(hl.output_type, OutputType::Syphon);
-                            let what = format!("Syphon output {sender_name}");
-                            let running = sub.is_headless_syphon(idx);
+                            let key = ("headless", "Syphon", i as u64);
+                            let now = (want_syphon, sub.is_headless_syphon(idx));
                             state
                                 .senders
-                                .reconcile(&what, want_syphon, running, engine, |on| {
+                                .reconcile(key, &sender_name, now, engine, |on| {
                                     if on {
                                         sub.start_headless_syphon(idx, &sender_name)
                                     } else {
@@ -4127,11 +4125,11 @@ impl EffectPlugin for KovvbojRootPlugin {
                         #[cfg(target_os = "windows")]
                         {
                             let want_spout = matches!(hl.output_type, OutputType::Spout);
-                            let what = format!("Spout output {sender_name}");
-                            let running = sub.is_headless_spout(idx);
+                            let key = ("headless", "Spout", i as u64);
+                            let now = (want_spout, sub.is_headless_spout(idx));
                             state
                                 .senders
-                                .reconcile(&what, want_spout, running, engine, |on| {
+                                .reconcile(key, &sender_name, now, engine, |on| {
                                     if on {
                                         sub.start_headless_spout(idx, &sender_name)
                                     } else {
@@ -4145,18 +4143,16 @@ impl EffectPlugin for KovvbojRootPlugin {
                         {
                             let want_v4l2 = matches!(hl.output_type, OutputType::V4l2);
                             let dev = crate::stage::v4l2_device_path(&hl.v4l2_device, 20 + idx);
-                            let what = format!("V4L2 output on {dev}");
-                            let running = sub.is_headless_v4l2(idx);
-                            state
-                                .senders
-                                .reconcile(&what, want_v4l2, running, engine, |on| {
-                                    if on {
-                                        sub.start_headless_v4l2(idx, &dev)
-                                    } else {
-                                        sub.stop_headless_v4l2(idx);
-                                        Ok(())
-                                    }
-                                });
+                            let key = ("headless", "V4L2", i as u64);
+                            let now = (want_v4l2, sub.is_headless_v4l2(idx));
+                            state.senders.reconcile(key, &dev, now, engine, |on| {
+                                if on {
+                                    sub.start_headless_v4l2(idx, &dev)
+                                } else {
+                                    sub.stop_headless_v4l2(idx);
+                                    Ok(())
+                                }
+                            });
                         }
 
                         if sub.is_headless_ndi(idx) {
@@ -4233,6 +4229,8 @@ impl EffectPlugin for KovvbojRootPlugin {
                                 // meter go with it; all three are rebuilt the frame
                                 // it is switched back on.
                                 if let Some(id) = lo.sampler_id.take() {
+                                    let kind = lo.output_type.label();
+                                    state.senders.forget(("lighting", kind, id.0));
                                     sub.remove_pixel_sampler(id);
                                     if let Some(sender) = state.lighting_senders.remove(&id) {
                                         sender.shutdown();
@@ -4297,15 +4295,15 @@ impl EffectPlugin for KovvbojRootPlugin {
                             sub.set_sampler_tile_sources(sampler_id, &tile_sources);
                             let own: Vec<bool> = tile_sources.iter().map(Option::is_some).collect();
 
-                            let what = format!("{} output {}", lo.output_type.label(), lo.name);
+                            let key = ("lighting", lo.output_type.label(), sampler_id.0);
                             if let std::collections::hash_map::Entry::Vacant(slot) =
                                 state.lighting_senders.entry(sampler_id)
-                                && state.senders.due(&what)
+                                && state.senders.due(key)
                             {
                                 let built = build_dmx_sender(&lo.output_type, &lo.transport)
                                     .map(|sender| _ = slot.insert(sender))
                                     .map_err(anyhow::Error::from);
-                                state.senders.settle(&what, built, engine);
+                                state.senders.settle(key, &lo.name, built, engine);
                             }
 
                             if let Some((px, layout)) = sub.pixel_sampler_atlas(sampler_id) {
