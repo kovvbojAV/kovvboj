@@ -241,8 +241,14 @@ pub(crate) mod tests {
         let path = dir.join("panorama.png");
         image::RgbaImage::new(width, 16).save(&path).unwrap();
         let format = wgpu::TextureFormat::Bgra8Unorm;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let made = ImageSource::new(&device, &queue, format, &path);
+        let error = now(scope.pop());
         let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            error.is_none(),
+            "an oversized image reached the GPU: {error:?}"
+        );
         let why = made
             .err()
             .expect("an oversized image was accepted")

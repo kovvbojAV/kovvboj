@@ -200,14 +200,16 @@ pub(crate) fn clear(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureVi
 pub(crate) fn frame_fits(
     limits: &wgpu::Limits,
     engine: &rustjay_core::EngineState,
-    what: &str,
+    what: impl FnOnce() -> String,
     size: (u32, u32),
     refused: &mut Option<(u32, u32)>,
 ) -> bool {
-    let Some(why) = oversize(limits, what, size) else {
+    if rustjay_render::texture::fits(limits, size.0, size.1) {
         return true;
-    };
-    if *refused != Some(size) {
+    }
+    if *refused != Some(size)
+        && let Some(why) = oversize(limits, &what(), size)
+    {
         *refused = Some(size);
         log::error!("[Sources] {why}");
         let eight_s = std::time::Duration::from_secs(8);
@@ -231,7 +233,7 @@ mod oversize_tests {
         assert!(frame_fits(
             &limits,
             &engine,
-            "Stream",
+            || "Stream".into(),
             (max, 16),
             &mut refused
         ));
@@ -239,7 +241,7 @@ mod oversize_tests {
             assert!(!frame_fits(
                 &limits,
                 &engine,
-                "Stream",
+                || "Stream".into(),
                 (max + 1, 16),
                 &mut refused
             ));
@@ -247,7 +249,7 @@ mod oversize_tests {
         assert!(!frame_fits(
             &limits,
             &engine,
-            "Stream",
+            || "Stream".into(),
             (16, max + 1),
             &mut refused
         ));

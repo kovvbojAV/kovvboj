@@ -73,6 +73,8 @@ pub struct TextSource {
     /// Set when the atlas itself changed and has to be uploaded again — a
     /// tracking tweak re-lays the quads but must not re-push the texture.
     atlas_dirty: bool,
+    /// The atlas size last refused as too big for this GPU, once logged.
+    atlas_refused: Option<(u32, u32)>,
 
     /// Animation clock, in cycles. Integrated so tempo changes do not jump it.
     time: f32,
@@ -230,6 +232,7 @@ impl TextSource {
             block: [1.0, 1.0],
             dirty: true,
             atlas_dirty: true,
+            atlas_refused: None,
             time: 0.0,
             last_tick: None,
             param_prefix: String::new(),
@@ -316,11 +319,18 @@ impl TextSource {
         let atlas = self.atlas.as_ref().expect("ensured above");
         // An atlas image, or the glyphs of a long string of distinct
         // characters, can outgrow the GPU's textures (#66): show nothing.
-        if let Some(why) =
-            super::oversize(&device.limits(), "Text atlas", (atlas.width, atlas.height))
-        {
-            log::error!("[Text] {why}");
+        let size = (atlas.width, atlas.height);
+        if let Some(why) = super::oversize(&device.limits(), "Text atlas", size) {
+            if self.atlas_refused != Some(size) {
+                self.atlas_refused = Some(size);
+                log::error!("[Text] {why}");
+            }
             (self.bind_group, self.instances, self.glyph_count) = (None, None, 0);
+            // A font's atlas is built for the text: drop it, so text that
+            // fits again builds one that fits. An image's is the image.
+            if self.font_path.as_deref().is_some_and(is_font) {
+                self.atlas = None;
+            }
             return;
         }
         if self.atlas_dirty || self.bind_group.is_none() {
@@ -695,15 +705,26 @@ mod oversize_tests {
         let instance = wgpu::Instance::default();
         let adapter = now(instance.request_adapter(&Default::default())).expect("an adapter");
         let (device, queue) = now(adapter.request_device(&Default::default())).expect("a device");
-        let width = device.limits().max_texture_dimension_2d + 1;
         let dir = std::env::temp_dir().join(format!("kv-atlas-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("sheet.png");
-        image::RgbaImage::new(width, 16).save(&path).unwrap();
+        let (small, big) = (dir.join("small.png"), dir.join("big.png"));
+        image::RgbaImage::new(96, 16).save(&small).unwrap();
+        let width = device.limits().max_texture_dimension_2d + 1;
+        image::RgbaImage::new(width, 16).save(&big).unwrap();
         let format = wgpu::TextureFormat::Bgra8Unorm;
-        let mut text = TextSource::new(&device, format, Some(&path), Some("A"));
-        text.prepare(&EngineState::new(), &device, &queue);
+        let mut text = TextSource::new(&device, format, Some(&small), Some("A"));
+        let engine = EngineState::new();
+        text.prepare(&engine, &device, &queue);
+        assert!(text.glyph_count > 0, "the small atlas drew nothing");
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        text.set_font(&big);
+        text.prepare(&engine, &device, &queue);
+        let error = now(scope.pop());
         let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            error.is_none(),
+            "an oversized atlas reached the GPU: {error:?}"
+        );
         assert_eq!(text.glyph_count, 0, "an oversized atlas drew glyphs");
     }
 }

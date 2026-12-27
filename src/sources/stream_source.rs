@@ -26,7 +26,7 @@ pub struct StreamSource {
     last_playing: bool,
     /// The frame size last refused as too big for this GPU, once said.
     refused: Option<(u32, u32)>,
-    /// The URL, for notices.
+    /// The URL, for notices, without any `user:password@`.
     url: String,
 }
 
@@ -141,7 +141,7 @@ impl StreamSource {
             playing_key: String::new(),
             last_playing: true,
             refused: None,
-            url: url.to_string(),
+            url: without_credentials(url),
         })
     }
 
@@ -220,8 +220,8 @@ impl EffectInstance for StreamSource {
 
         if let Some(frame) = self.decoder.decode_frame() {
             let size = (frame.width, frame.height);
-            let what = format!("Stream {}", self.url);
-            if !super::frame_fits(&device.limits(), engine, &what, size, &mut self.refused) {
+            let what = || format!("Stream {}", self.url);
+            if !super::frame_fits(&device.limits(), engine, what, size, &mut self.refused) {
                 (self.texture, self.bind_group) = (None, None);
                 return;
             }
@@ -282,5 +282,32 @@ impl EffectInstance for StreamSource {
             pass.set_bind_group(0, bind_group, &[]);
             pass.draw(0..6, 0..1);
         }
+    }
+}
+
+/// `url` without the `user:password@` an RTSP or HTTP URL can carry: a
+/// notice on screen shouldn't show it.
+fn without_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let authority = rest.split('/').next().unwrap_or(rest);
+    match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{scheme}://{host}{}", &rest[authority.len()..]),
+        None => url.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A stream's credentials stay out of the notices that name it.
+    #[test]
+    fn a_stream_url_loses_its_credentials() {
+        let shown = super::without_credentials("rtsp://cam:hunter2@10.0.0.9:554/live@main");
+        assert_eq!(shown, "rtsp://10.0.0.9:554/live@main");
+        assert_eq!(
+            super::without_credentials("srt://host:9000"),
+            "srt://host:9000"
+        );
     }
 }

@@ -321,10 +321,9 @@ impl EffectInstance for CameraSource {
             };
 
             let limits = ctx.device.limits();
-            let fits = new_frame.is_some() && {
-                let what = format!("Camera {}", self.device_index);
-                super::frame_fits(&limits, engine, &what, (w, h), &mut self.refused)
-            };
+            let what = || format!("Camera {}", self.device_index);
+            let fits = new_frame.is_some()
+                && super::frame_fits(&limits, engine, what, (w, h), &mut self.refused);
             if new_frame.is_some() && !fits {
                 (self.texture, self.bind_group) = (None, None);
             }

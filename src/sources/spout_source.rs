@@ -119,16 +119,10 @@ impl EffectInstance for SpoutSource {
             .pixels()
             .map(|p| w > 0 && h > 0 && p.len() == (w * h * 4) as usize)
             .unwrap_or(false);
-        let fits = have_frame && {
-            let what = format!("Spout {}", self.sender_name);
-            super::frame_fits(
-                &ctx.device.limits(),
-                engine,
-                &what,
-                (w, h),
-                &mut self.refused,
-            )
-        };
+        let what = || format!("Spout {}", self.sender_name);
+        let limits = ctx.device.limits();
+        let fits =
+            have_frame && super::frame_fits(&limits, engine, what, (w, h), &mut self.refused);
         if have_frame && !fits {
             (self.texture, self.view) = (None, None);
         }

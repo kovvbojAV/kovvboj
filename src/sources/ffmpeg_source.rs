@@ -405,7 +405,8 @@ impl EffectInstance for FfmpegSource {
         if let Some(frame) = self.decoder.decode_frame() {
             let size = (frame.width, frame.height);
             let limits = device.limits();
-            if !super::frame_fits(&limits, engine, &self.name, size, &mut self.refused) {
+            let what = || self.name.clone();
+            if !super::frame_fits(&limits, engine, what, size, &mut self.refused) {
                 (self.texture, self.bind_group) = (None, None);
                 #[cfg(target_os = "macos")]
                 {
