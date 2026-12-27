@@ -29,7 +29,7 @@ pub fn export(workspace: &Path, out: &Path) -> anyhow::Result<()> {
         std::thread::current().id()
     ));
     let _ = std::fs::remove_dir_all(&staging);
-    copy_dir(workspace, &staging)?;
+    super::copy_dir(workspace, &staging, ASSETS)?;
 
     let assets = staging.join(ASSETS);
     std::fs::create_dir_all(&assets)?;
@@ -183,22 +183,6 @@ fn unique_dir(dir: PathBuf) -> PathBuf {
 /// Copy a directory recursively, leaving `assets/` behind — export repacks it
 /// from the scene, so carrying the old copies across would duplicate every file
 /// each time a bundle was re-exported.
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)?.flatten() {
-        if entry.file_name() == OsStr::new(ASSETS) {
-            continue;
-        }
-        let dst = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &dst)?;
-        } else {
-            std::fs::copy(entry.path(), dst)?;
-        }
-    }
-    Ok(())
-}
-
 fn tar(args: &[&OsStr]) -> anyhow::Result<()> {
     let status = std::process::Command::new("tar").args(args).status()?;
     anyhow::ensure!(status.success(), "tar exited with {status}");

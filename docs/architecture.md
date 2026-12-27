@@ -81,9 +81,14 @@ and OUTPUT modes; everything else opens as windows from the View menu.
   undoable — they are continuous and driven by MIDI/LFO/OSC.
 - **Workspaces** — a workspace is a directory (`.kovvboj/` beside the app by
   default): scene, stage and your saved layers/chains/groups. The File
-  menu makes and switches them — New, Open, Open Recent, Save (⌘S), Save As,
-  Revert to Saved — saving the live set before it switches. New into a folder
-  that already holds a scene opens it rather than overwriting it.
+  menu makes and switches them — New, Open (⌘O), Open Recent, Save (⌘S),
+  Save As, Revert to Saved — saving the live set before it switches. New and
+  Save As ask for a name and make `Name.kovvboj`; Save As copies the
+  workspace's files along (`persistence::copy_show`), except `recordings/`.
+  Open takes a `.kovvboj` or a workspace's `scene.json`. New into a folder
+  that already holds a scene opens it rather than overwriting it. Launch
+  reopens the last workspace opened, unless a `.kovvboj/` sits in the
+  current directory.
 - **Set bundles** — File → Export Set writes a `.kovvbojset`: the workspace plus
   a copy of every shader, clip and image the scene points at, with the recorded
   paths rewritten to match. Import unpacks it beside the archive and opens it,

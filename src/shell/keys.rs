@@ -15,6 +15,7 @@ pub(super) const REDO: KeyboardShortcut = KeyboardShortcut::new(SHIFT_CMD, Key::
 pub(super) const UNDO: KeyboardShortcut = KeyboardShortcut::new(CMD, Key::Z);
 pub(super) const TAKE: KeyboardShortcut = KeyboardShortcut::new(CMD, Key::T);
 pub(super) const SAVE: KeyboardShortcut = KeyboardShortcut::new(CMD, Key::S);
+pub(super) const OPEN: KeyboardShortcut = KeyboardShortcut::new(CMD, Key::O);
 
 /// The TAKE button's tooltip, naming its shortcut.
 pub(super) fn take_hint(ctx: &egui::Context) -> String {
@@ -32,6 +33,7 @@ pub(super) struct Keys {
     pub undo: bool,
     pub take: bool,
     pub save: bool,
+    pub open: bool,
     /// ⌘1 / ⌘2 / ⌘3: MIX, STAGE, OUTPUT.
     pub mode: Option<Mode>,
     /// ⌘. : the library and inspector hidden.
@@ -48,6 +50,7 @@ pub(super) fn read(i: &mut egui::InputState) -> Keys {
         undo: i.consume_shortcut(&UNDO),
         take: i.consume_shortcut(&TAKE),
         save: i.consume_shortcut(&SAVE),
+        open: i.consume_shortcut(&OPEN),
         mode: Mode::ALL
             .into_iter()
             .zip([Key::Num1, Key::Num2, Key::Num3])
