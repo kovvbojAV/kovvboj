@@ -736,6 +736,35 @@ pub(crate) fn copy_dir(from: &Path, to: &Path, skip: &str) -> std::io::Result<()
     Ok(())
 }
 
+/// Save As onto another show (#56): move that show aside first, beside it, as
+/// `Name (replaced).kovvboj`, then `(replaced 2)`, …, so nothing of it is lost
+/// or mixed into the new one. Returns where it went; `None` when `to` holds no
+/// show, or is the show being saved.
+pub fn set_aside(to: &Path, current: &Path) -> std::io::Result<Option<PathBuf>> {
+    let is_show = to.join("scene.json").exists() || to.join("stage.json").exists();
+    let paths = to.canonicalize().ok().zip(current.canonicalize().ok());
+    if !is_show || paths.as_ref().is_some_and(|(to, current)| to == current) {
+        return Ok(None);
+    }
+    // The open show inside the target would go aside with it.
+    if paths.is_some_and(|(to, current)| current.starts_with(to)) {
+        let why = "it holds the show that's open";
+        return Err(std::io::Error::other(why));
+    }
+    let stem = to.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = to.extension().map(|e| format!(".{}", e.to_string_lossy()));
+    let ext = ext.unwrap_or_default();
+    let aside = (1..)
+        .map(|n| match n {
+            1 => to.with_file_name(format!("{stem} (replaced){ext}")),
+            n => to.with_file_name(format!("{stem} (replaced {n}){ext}")),
+        })
+        .find(|p| !p.exists())
+        .expect("a free name");
+    std::fs::rename(to, &aside)?;
+    Ok(Some(aside))
+}
+
 /// Save As: carry a workspace's own files into `to`: its saved chains and
 /// groups, library folders, an imported set's assets. Recordings stay where
 /// they were made, because they can be gigabytes and are takes, not the set.
@@ -743,8 +772,12 @@ pub fn copy_show(from: &Path, to: &Path) -> std::io::Result<()> {
     let Ok(from) = from.canonicalize() else {
         return Ok(()); // never saved: nothing to carry
     };
-    let to_abs = match (to.parent(), to.file_name()) {
-        (Some(parent), Some(name)) => parent.canonicalize()?.join(name),
+    // The whole target when it's there: the open show reached by another
+    // spelling (case, a symlink, another Unicode form) must read as itself, or
+    // the copy below opens each file onto itself and truncates it to nothing.
+    let to_abs = match (to.canonicalize(), to.parent(), to.file_name()) {
+        (Ok(to), ..) => to,
+        (_, Some(parent), Some(name)) => parent.canonicalize()?.join(name),
         _ => return Ok(()),
     };
     // ponytail: Save As onto itself, or into a folder inside itself, would
@@ -859,6 +892,69 @@ mod tests {
         assert_eq!(workspace_dir(&show.join("scene.json")), Some(show.clone()));
         assert_eq!(workspace_dir(&root.join("notes.json")), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Save As onto another show moves that show aside, beside it, instead
+    /// of writing over it (#56).
+    #[test]
+    fn save_as_onto_another_show_keeps_it_aside() {
+        let root = std::env::temp_dir().join(format!("kv-set-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let show = |name: &str, scene: &str| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(dir.join("chains")).unwrap();
+            std::fs::write(dir.join("scene.json"), scene).unwrap();
+            dir
+        };
+        let mine = show("Mine.kovvboj", "mine");
+        let theirs = show("Gig.kovvboj", "theirs");
+        let aside = set_aside(&theirs, &mine).unwrap().expect("set aside");
+        assert_eq!(aside, root.join("Gig (replaced).kovvboj"));
+        let kept = std::fs::read_to_string(aside.join("scene.json")).unwrap();
+        assert_eq!(kept, "theirs", "the other show was lost");
+        assert!(!theirs.exists(), "the new show would mix into the old");
+
+        show("Gig.kovvboj", "theirs again");
+        let again = set_aside(&theirs, &mine).unwrap().expect("set aside");
+        assert_eq!(again, root.join("Gig (replaced 2).kovvboj"));
+        assert_eq!(set_aside(&mine, &mine).unwrap(), None, "saving onto itself");
+        assert_eq!(set_aside(&root.join("Empty.kovvboj"), &mine).unwrap(), None);
+
+        // A folder with a stage but no scene is a show too (#56's own sketch).
+        let staged = root.join("Rig.kovvboj");
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::write(staged.join("stage.json"), "theirs").unwrap();
+        assert!(
+            set_aside(&staged, &mine).unwrap().is_some(),
+            "a stage was written over"
+        );
+        // The open show inside the target would be moved with it: refused.
+        let outer = show("Outer.kovvboj", "outer");
+        let inner = show("Outer.kovvboj/Inner.kovvboj", "inner");
+        assert!(
+            set_aside(&outer, &inner).is_err(),
+            "the open show went aside"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Save As onto the open show reached by another path (a symlink here; a
+    /// different case or Unicode form on macOS) copies nothing onto itself:
+    /// that truncated every file in the show to nothing.
+    #[cfg(unix)]
+    #[test]
+    fn save_as_onto_the_open_show_by_another_path_keeps_its_files() {
+        let root = std::env::temp_dir().join(format!("kv-self-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let show = root.join("Gig.kovvboj");
+        std::fs::create_dir_all(show.join("chains")).unwrap();
+        std::fs::write(show.join("chains/glow.json"), "glow").unwrap();
+        let link = root.join("Link.kovvboj");
+        std::os::unix::fs::symlink(&show, &link).unwrap();
+        copy_show(&show, &link).unwrap();
+        let kept = std::fs::read_to_string(show.join("chains/glow.json")).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(kept, "glow", "the show's files were truncated");
     }
 
     /// Save As makes a whole set: the saved chains come along, the
