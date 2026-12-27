@@ -122,6 +122,9 @@ Set the codec and folder in **Edit → Settings → Recording**:
   `Friday.kovvboj` records into `Friday Recordings`, where Finder shows it. A
   workspace that is a plain folder records into a `recordings/` folder inside
   it. **Choose folder…** sends every set's recordings somewhere else.
+  On a Mac, opening a show in Documents, on the Desktop or on a removable
+  drive can ask for access to that folder: it's where the show's recordings
+  go. Allow it, or choose a recording folder.
 
 The settings apply to every set, starting with the next recording.
 

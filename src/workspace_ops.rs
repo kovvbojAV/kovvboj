@@ -141,6 +141,7 @@ impl KovvbojAppState {
         }
         self.workspace = crate::persistence::Workspace::new(dir);
         crate::persistence::push_recent(&self.workspace.dir);
+        self.workspace.ask_for_recordings_folder();
         self.save_workspace();
     }
 
@@ -158,6 +159,7 @@ impl KovvbojAppState {
     fn load_workspace(&mut self, dir: PathBuf) {
         self.workspace = crate::persistence::Workspace::new(dir);
         crate::persistence::push_recent(&self.workspace.dir);
+        self.workspace.ask_for_recordings_folder();
         #[cfg(feature = "mixer")]
         {
             let (mut scene, notice) = load_scene_or_backup(&self.workspace);

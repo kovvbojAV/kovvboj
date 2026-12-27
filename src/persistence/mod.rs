@@ -87,6 +87,21 @@ impl Workspace {
         }
     }
 
+    /// Look into the folder that holds [`Self::default_recordings`]. A show
+    /// opened or saved through a panel or Finder grants access to the show
+    /// alone; in Documents, Desktop or on a removable drive, macOS asks before
+    /// the app may touch the folder beside it, and the asking holds up the
+    /// thread that touched it. Called as a show opens, so the prompt comes up
+    /// with the dialog and not at the first REC, mid-show.
+    ///
+    /// ponytail: one directory open per show switch, harmless where nothing
+    /// is protected; untestable short of a fresh macOS account.
+    pub fn ask_for_recordings_folder(&self) {
+        if let Some(parent) = self.default_recordings().parent() {
+            let _ = std::fs::read_dir(parent);
+        }
+    }
+
     /// A fresh timestamped file for a recording starting now, and the codec to
     /// record it with. Reads the settings from disk, so a change in Settings
     /// applies to the next recording without being plumbed anywhere.
