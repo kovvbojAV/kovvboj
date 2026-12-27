@@ -7851,7 +7851,7 @@ mod egui_impl {
             .on_hover_text(if *recording {
                 "Stop recording"
             } else {
-                "Start recording to recordings/"
+                "Start recording to the folder in Settings → Recording"
             })
             .clicked()
         {

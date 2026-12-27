@@ -68,14 +68,31 @@ impl Workspace {
         Ok(())
     }
 
+    /// Where recordings go when Settings names no folder: beside a `.kovvboj`
+    /// show, since Finder shows the show as one file and would hide them
+    /// inside it; inside any other set's folder. Never the launch directory.
+    pub fn default_recordings(&self) -> PathBuf {
+        match self.dir.file_stem() {
+            Some(name)
+                if self
+                    .dir
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("kovvboj")) =>
+            {
+                let mut folder = name.to_os_string();
+                folder.push(" Recordings");
+                self.dir.with_file_name(folder)
+            }
+            _ => self.dir.join("recordings"),
+        }
+    }
+
     /// A fresh timestamped file for a recording starting now, and the codec to
     /// record it with. Reads the settings from disk, so a change in Settings
     /// applies to the next recording without being plumbed anywhere.
     pub fn next_recording(&self, stem: &str) -> (PathBuf, rustjay_core::RecorderCodec) {
         let prefs = self.load_recording();
-        // Inside the set by default, so recordings are found again with it and
-        // never in whatever directory the app happened to be launched from.
-        let dir = prefs.folder.unwrap_or_else(|| self.dir.join("recordings"));
+        let dir = prefs.folder.unwrap_or_else(|| self.default_recordings());
         std::fs::create_dir_all(&dir).ok();
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -554,7 +571,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[serde(default)]
 pub struct RecordingPrefs {
     pub codec: rustjay_core::RecorderCodec,
-    /// Where recordings go. `None` keeps them in the open set's `recordings/`.
+    /// Where recordings go. `None` is [`Workspace::default_recordings`].
     pub folder: Option<PathBuf>,
 }
 
@@ -799,6 +816,20 @@ mod tests {
         promote(&mut list, Path::new("/sets/5"));
         assert_eq!(list[0], PathBuf::from("/sets/5"));
         assert_eq!(list.iter().filter(|p| p.ends_with("5")).count(), 1);
+    }
+
+    /// A show's recordings land beside it, where Finder shows them, one folder
+    /// per show; a plain or hidden set folder keeps them inside.
+    #[test]
+    fn a_show_records_beside_itself() {
+        let rec = |d: &str| Workspace::new(d).default_recordings();
+        assert_eq!(rec("/gigs/Fri.kovvboj"), Path::new("/gigs/Fri Recordings"));
+        assert_eq!(rec("/gigs/Sat.KOVVBOJ"), Path::new("/gigs/Sat Recordings"));
+        assert_eq!(rec("/gigs/set"), Path::new("/gigs/set/recordings"));
+        assert_eq!(
+            rec("/gigs/.kovvboj"),
+            Path::new("/gigs/.kovvboj/recordings")
+        );
     }
 
     /// Open and Finder take a workspace or its scene.json, not any file.

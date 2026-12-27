@@ -23,10 +23,12 @@ mod beat_flash;
 #[cfg(all(test, feature = "projection", feature = "webcam"))]
 mod calibrate_tests;
 mod keys;
+mod recording_prefs;
 mod remote;
 mod workspace_menu;
 
 use beat_flash::{advance_beat_phase, beat_flash};
+use recording_prefs::recording_settings;
 use workspace_menu::*;
 
 /// Which full-screen workflow the centre column shows.
@@ -1370,6 +1372,10 @@ impl KovvbojShell {
         }
 
         if self.show_settings {
+            let default_recordings = app_state
+                .downcast_ref::<crate::KovvbojAppState>()
+                .map(|s| s.workspace.default_recordings().display().to_string())
+                .unwrap_or_default();
             let mut open = true;
             let mut chosen: Option<&'static str> = None;
             let recording_before = self.recording.clone();
@@ -1402,44 +1408,11 @@ impl KovvbojShell {
                             }
                         });
                     ui.separator();
-                    ui.label(egui::RichText::new("Recording").strong());
-                    egui::ComboBox::from_label("Codec")
-                        .selected_text(self.recording.codec.label())
-                        .show_ui(ui, |ui| {
-                            for c in rustjay_core::RecorderCodec::ALL {
-                                ui.selectable_value(&mut self.recording.codec, c, c.label());
-                            }
-                        });
-                    let folder = match &self.recording.folder {
-                        Some(dir) => dir.display().to_string(),
-                        None => "recordings/ inside the open set".to_string(),
-                    };
-                    // Truncated on its own line: a long path in a horizontal row
-                    // would widen the whole window.
-                    ui.add(egui::Label::new(format!("Folder: {folder}")).truncate())
-                        .on_hover_text(&folder);
-                    ui.horizontal(|ui| {
-                        if ui.button("Choose folder…").clicked() {
-                            let pending = self.pending_recording_folder.clone();
-                            let ctx = ui.ctx().clone();
-                            std::thread::spawn(move || {
-                                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                    if let Ok(mut g) = pending.lock() {
-                                        *g = Some(dir);
-                                    }
-                                    ctx.request_repaint();
-                                }
-                            });
-                        }
-                        if self.recording.folder.is_some()
-                            && ui.button("Use the set's folder").clicked()
-                        {
-                            self.recording.folder = None;
-                        }
-                    });
-                    ui.label(
-                        egui::RichText::new("Applies to every set, from the next recording.")
-                            .weak(),
+                    recording_settings(
+                        ui,
+                        &mut self.recording,
+                        &self.pending_recording_folder,
+                        &default_recordings,
                     );
                     ui.separator();
                     host.draw_builtin_tab(ui, GuiTab::Settings);
