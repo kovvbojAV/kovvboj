@@ -5,8 +5,58 @@ use crate::KovvbojAppState;
 #[cfg(feature = "mixer")]
 use crate::{load_scene_or_backup, usable_topology};
 use std::path::PathBuf;
+#[cfg(feature = "mixer")]
+use {crate::scene::Scene, rustjay_mixer::Mixer};
 
 impl KovvbojAppState {
+    /// Open a workspace macOS handed over: a `.kovvboj` double-clicked in
+    /// Finder or dropped on the Dock icon. Called every frame. Only the last
+    /// of several opens: one set is live at a time.
+    ///
+    /// ponytail: at launch this opens after the last workspace has already
+    /// loaded (main.rs reads its stage before the event loop runs), so the
+    /// projector windows are the last workspace's, as with File > Open.
+    pub fn open_from_finder(&mut self) {
+        if let Some(dir) = rustjay_engine::take_opened_files()
+            .iter()
+            .filter_map(|p| crate::persistence::workspace_dir(p))
+            .next_back()
+        {
+            self.open_workspace(dir);
+        }
+    }
+
+    /// A scene snapshot, or `None` while the graph is not yet describable.
+    ///
+    /// Before the first `prepare()` the layer source map is empty, so every
+    /// layer would serialise as a placeholder solid colour. Saving then
+    /// clobbers a good scene with junk — which is what the startup auto-save
+    /// did, since its elapsed timer starts at "forever ago".
+    #[cfg(feature = "mixer")]
+    pub fn scene_snapshot_if_ready(&self, mixer: &Mixer) -> Option<Scene> {
+        if !mixer.channels.is_empty() && self.layer_sources.is_empty() {
+            log::debug!("[Workspace] scene save skipped: layer sources not resolved yet");
+            return None;
+        }
+        Some(self.scene_snapshot(mixer))
+    }
+
+    /// A complete scene snapshot: mixer knobs + topology + the unified modulation
+    /// engine (captured via the `engine_modulation` handle, if available).
+    #[cfg(feature = "mixer")]
+    pub fn scene_snapshot(&self, mixer: &Mixer) -> Scene {
+        let scene = Scene::from_mixer(mixer, &self.layer_sources)
+            .with_params(self.param_snapshot.clone())
+            .with_audio_routing(&self.audio_routing_snapshot);
+        match &self.engine_modulation {
+            Some(handle) => {
+                let m = handle.lock().unwrap_or_else(|e| e.into_inner());
+                scene.with_modulation(&m)
+            }
+            None => scene,
+        }
+    }
+
     /// Save the set; a failure reaches the user as a toast, not only the log.
     pub fn save_workspace(&mut self) {
         let mut failed: Vec<String> = Vec::new();

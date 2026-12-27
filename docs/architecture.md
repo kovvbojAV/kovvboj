@@ -89,7 +89,10 @@ and OUTPUT modes; everything else opens as windows from the View menu.
   Save As, Revert to Saved — saving the live set before it switches. New and
   Save As ask for a name and make `Name.kovvboj`; Save As copies the
   workspace's files along (`persistence::copy_show`), except `recordings/`.
-  Open takes a `.kovvboj` or a workspace's `scene.json`. New into a folder
+  Open takes a `.kovvboj` or a workspace's `scene.json`. The Mac app's
+  `Info.plist` declares `.kovvboj` a package it owns, so Finder shows one
+  file, and a double-click reaches `KovvbojAppState::open_from_finder` each
+  frame through the engine's `take_opened_files`. New into a folder
   that already holds a scene opens it rather than overwriting it. Launch
   reopens the last workspace opened, unless a `.kovvboj/` sits in the
   current directory.

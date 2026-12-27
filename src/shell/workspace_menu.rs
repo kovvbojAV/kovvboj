@@ -63,7 +63,7 @@ pub(super) fn pick_workspace(
             WorkspaceAction::Open => dialog
                 .add_filter("A workspace's scene.json", &["json"])
                 .pick_file()
-                .and_then(|p| show_dir(&p)),
+                .and_then(|p| crate::persistence::workspace_dir(&p)),
             _ => dialog
                 .set_file_name(format!("{name}.{SHOW_EXT}"))
                 .save_file()
@@ -87,16 +87,6 @@ fn show_path(path: PathBuf) -> PathBuf {
     let mut name = path.into_os_string();
     name.push(format!(".{SHOW_EXT}"));
     name.into()
-}
-
-/// What Open picked, as a workspace folder: a `.kovvboj` itself, or the
-/// folder holding a picked `scene.json`. Any other file is not a workspace,
-/// and opening its folder would start saving a set into it.
-fn show_dir(path: &Path) -> Option<PathBuf> {
-    if path.is_dir() {
-        return Some(path.to_path_buf());
-    }
-    (path.file_name()? == "scene.json").then(|| path.parent().map(Path::to_path_buf))?
 }
 
 pub(super) fn reveal_label() -> &'static str {
@@ -223,10 +213,9 @@ pub(super) fn import_dialog(
 mod tests {
     use super::*;
 
-    /// A typed name becomes a `.kovvboj`, a dot in the name included, and
-    /// Open takes a workspace or its scene.json, not any file.
+    /// A typed name becomes a `.kovvboj`, a dot in the name included.
     #[test]
-    fn a_name_becomes_a_workspace_and_open_takes_only_one() {
+    fn a_name_becomes_a_workspace() {
         assert_eq!(show_path("/s/Gig".into()), PathBuf::from("/s/Gig.kovvboj"));
         assert_eq!(
             show_path("/s/Gig 2.0".into()),
@@ -236,15 +225,5 @@ mod tests {
             show_path("/s/Gig.kovvboj".into()),
             PathBuf::from("/s/Gig.kovvboj")
         );
-
-        let root = std::env::temp_dir().join(format!("kv-show-dir-{}", std::process::id()));
-        let show = root.join("Gig.kovvboj");
-        std::fs::create_dir_all(&show).unwrap();
-        std::fs::write(show.join("scene.json"), "{}").unwrap();
-        std::fs::write(root.join("notes.json"), "{}").unwrap();
-        assert_eq!(show_dir(&show), Some(show.clone()));
-        assert_eq!(show_dir(&show.join("scene.json")), Some(show.clone()));
-        assert_eq!(show_dir(&root.join("notes.json")), None);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

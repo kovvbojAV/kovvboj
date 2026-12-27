@@ -30,5 +30,50 @@
     <string>Webcam input is used as a video source.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Audio input is used for audio-reactive visuals.</string>
+    <!-- A workspace saved by New or Save As is a `.kovvboj` folder. Declared a
+         package, Finder shows it as one file and a double-click opens it here
+         (rustjay_engine::take_opened_files). -->
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.bluejaylouche.__BIN__.workspace</string>
+            <key>UTTypeDescription</key>
+            <string>__NAME__ Workspace</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.package</string>
+                <string>public.composite-content</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>AppIcon</string>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>kovvboj</string>
+                </array>
+            </dict>
+        </dict>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>__NAME__ Workspace</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSTypeIsPackage</key>
+            <true/>
+            <key>CFBundleTypeIconFile</key>
+            <string>AppIcon</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.bluejaylouche.__BIN__.workspace</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
