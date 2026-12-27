@@ -116,7 +116,8 @@ Record in either of two ways:
 - An output with type **Recording** records just that output. If its take
   can't start, or stops without STOP (a full disk, or a codec your `ffmpeg`
   lacks), its REC turns off and a notice says so. It doesn't try again until
-  you press REC.
+  you press REC. A projector that changes size while it records (going full
+  screen, say) finishes the take and carries on in a new file, named `-2`.
 
 Set the codec and folder in **Edit → Settings → Recording**:
 

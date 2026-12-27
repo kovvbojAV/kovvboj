@@ -49,6 +49,12 @@ impl Rec {
                 *self = Rec::Off;
                 Step::Lost
             }
+            // REC pressed while a take already runs (off and on again before
+            // a frame): that take is this REC's.
+            (true, true, Rec::Armed) => {
+                *self = Rec::Rolling;
+                Step::Keep
+            }
             _ => Step::Keep,
         }
     }
@@ -72,8 +78,8 @@ pub fn lost(name: &str, engine: &EngineState) {
     alert(
         engine,
         format!(
-            "Recording on {name} stopped: the encoder quit. Is the disk full, or the codec \
-             missing from ffmpeg? Press REC to try again."
+            "Recording on {name} stopped without STOP; the log says why. Press REC to record \
+             again."
         ),
     );
 }
@@ -86,6 +92,17 @@ fn alert(engine: &EngineState, message: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// REC pressed again while its take still runs adopts the take, so a
+    /// later failure is reported, not restarted.
+    #[test]
+    fn rec_pressed_over_a_running_take_adopts_it() {
+        let mut rec = Rec::Rolling;
+        rec.set(false);
+        rec.set(true);
+        assert_eq!(rec.step(true, true), Step::Keep);
+        assert_eq!(rec.step(true, false), Step::Lost, "a silent restart");
+    }
 
     /// A take the engine drops turns REC off once, and nothing restarts it.
     #[test]
