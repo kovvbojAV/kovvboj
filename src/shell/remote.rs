@@ -62,10 +62,10 @@ pub(super) fn set_recording(
         #[cfg(feature = "projection")]
         if let Some(s) = app_state.downcast_mut::<crate::KovvbojAppState>() {
             for p in &mut s.stage.projectors {
-                p.recording = false;
+                p.recording.set(false);
             }
             for h in &mut s.stage.headless_outputs {
-                h.recording = false;
+                h.recording.set(false);
             }
         }
     } else if !master_recording

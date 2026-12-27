@@ -741,7 +741,7 @@ pub struct KovvbojProjector {
     /// press record. NDI and Syphon resume on load because publishing a name
     /// is free and idempotent; a recording creates a file and fills a disk.
     #[serde(skip)]
-    pub recording: bool,
+    pub recording: crate::recording::Rec,
     /// Which `v4l2loopback` node an `OutputType::V4l2` output writes to.
     /// Empty = the default in `v4l2_device_path`. Kept on every platform, not
     /// behind `cfg(linux)`, so a set saved on Linux round-trips through macOS
@@ -782,7 +782,7 @@ impl Default for KovvbojProjector {
             window_id: None,
             rotation: OutputRotation::default(),
             output_type: OutputType::Display,
-            recording: false,
+            recording: Default::default(),
             v4l2_device: String::new(),
             use_global_warp: true,
             use_global_dome: true,
@@ -916,7 +916,7 @@ pub struct KovvbojHeadlessConfig {
     /// press record. NDI and Syphon resume on load because publishing a name
     /// is free and idempotent; a recording creates a file and fills a disk.
     #[serde(skip)]
-    pub recording: bool,
+    pub recording: crate::recording::Rec,
     /// Whether a `Recording` output takes in the audio window's input too.
     #[serde(default)]
     pub record_audio: bool,
@@ -943,7 +943,7 @@ impl Default for KovvbojHeadlessConfig {
             height: 1080,
             surface_index: None,
             output_type: OutputType::Display,
-            recording: false,
+            recording: Default::default(),
             record_audio: false,
             v4l2_device: String::new(),
             pushed: false,

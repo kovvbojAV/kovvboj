@@ -72,7 +72,7 @@ pub fn apply(state: &mut KovvbojAppState, command: AppCommand) -> Result<(), Str
             if !matches!(headless.output_type, crate::stage::OutputType::Recording) {
                 return Err(format!("headless output {output} isn't a Recording output"));
             }
-            headless.recording = on;
+            headless.recording.set(on);
         }
         AppCommand::ShowView { view } => state.remote.view = Some(view),
         AppCommand::Screenshot { name } => {

@@ -113,7 +113,10 @@ Record in either of two ways:
 
 - **REC** in the top bar records the master. Click it again to stop. It also
   stops every output that's recording.
-- An output with type **Recording** records just that output.
+- An output with type **Recording** records just that output. If its take
+  can't start, or stops without STOP (a full disk, or a codec your `ffmpeg`
+  lacks), its REC turns off and a notice says so. It doesn't try again until
+  you press REC.
 
 Set the codec and folder in **Edit → Settings → Recording**:
 
