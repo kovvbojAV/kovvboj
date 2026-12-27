@@ -102,10 +102,12 @@ window on macOS (which only hides it), or a dialog that holds the app up. The
 strip goes dark, and you start it again.
 
 Calibration sends its flashes on its own, over sACN multicast. While it runs,
-sACN lighting outputs leave the universes it flashes alone, so nothing fights
-the flashes, the strip's own output included. An Art-Net output isn't held
-back, as nodes number Art-Net and sACN universes differently: switch off an
-Art-Net output on the same node while you calibrate.
+every lighting output leaves the universes it flashes alone, so nothing fights
+the flashes, the strip's own output included. Art-Net universe N is taken as
+sACN universe N, as the LED map's own channels are. A node that numbers them
+differently (Art-Net 0 as sACN 1, say) can still get its Art-Net output over
+the flashes: switch that output off while you calibrate. An Art-Net-only node
+can't be calibrated, and its outputs on those universes pause for the run.
 
 ### 2. Play back (LED surface)
 

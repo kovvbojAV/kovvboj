@@ -428,14 +428,15 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub projection_handle: Option<std::sync::Arc<std::sync::Mutex<dyn std::any::Any + Send>>>,
-    /// The LED surface's map, by the path it was loaded from: the sampler and
-    /// the channels it takes, or `None` if it would not load (retried when the
-    /// path changes).
+    /// The LED surface's map, by its file as loaded (path and modification
+    /// time): the sampler and the channels it takes, or `None` if it has never
+    /// loaded. Reloaded when the file changes; a reload that fails keeps the
+    /// map already playing.
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub led_map: Option<(LedMapKey, Option<LedMapSend>)>,
-    /// The universes a running LED calibration flashes, which sACN lighting
-    /// outputs leave to it. Set by the shell every frame; empty when idle.
+    /// The universes a running LED calibration flashes, which every lighting
+    /// output leaves to it (Art-Net universe N taken as sACN universe N). Set by the shell every frame; empty when idle.
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub calibrating_universes: Option<std::sync::Arc<std::sync::Mutex<Vec<u16>>>>,
@@ -443,17 +444,14 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub led_sampler: Option<rustjay_projection::SamplerId>,
+    /// What each lighting sender was built with: a settled change of protocol
+    /// or transport rebuilds it (#40).
+    #[serde(skip)]
+    #[cfg(feature = "projection")]
+    pub lighting_built: lighting_out::SenderSettle,
     /// Active DMX senders keyed by sampler id. Not serialized; (re)built by the
     /// reconcile loop. Using the sampler id as the key keeps the sender attached
     /// to its output even when outputs are reordered or removed.
-    /// What each lighting sender was built with: a change of protocol or
-    /// transport rebuilds it (#40).
-    #[serde(skip)]
-    #[cfg(feature = "projection")]
-    pub lighting_built: std::collections::HashMap<
-        rustjay_projection::SamplerId,
-        (crate::stage::OutputType, crate::stage::LightingTransport),
-    >,
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub lighting_senders:
@@ -1022,7 +1020,7 @@ impl Default for KovvbojAppState {
             #[cfg(feature = "projection")]
             lighting_senders: std::collections::HashMap::new(),
             #[cfg(feature = "projection")]
-            lighting_built: std::collections::HashMap::new(),
+            lighting_built: Default::default(),
             #[cfg(feature = "projection")]
             lighting_last_frames: std::collections::HashMap::new(),
             #[cfg(feature = "projection")]
@@ -4055,15 +4053,16 @@ impl EffectPlugin for KovvbojRootPlugin {
                             let own: Vec<bool> = tile_sources.iter().map(Option::is_some).collect();
 
                             // A sender is built for one protocol and transport:
-                            // a change on the card rebuilds it (#40).
-                            let made_for = state.lighting_built.get(&sampler_id);
-                            if made_for
-                                .is_some_and(|(t, tr)| *t != lo.output_type || *tr != lo.transport)
+                            // a change on the card, once settled, rebuilds it,
+                            // and only when a build is due (#40).
+                            let key = ("lighting", lo.output_type.label(), sampler_id.0);
+                            let wire = lighting_out::wire(&lo.output_type, &lo.transport);
+                            if state.lighting_built.rebuild(sampler_id, wire.as_ref())
+                                && state.senders.due(key)
                                 && let Some(sender) = state.lighting_senders.remove(&sampler_id)
                             {
                                 sender.shutdown();
                             }
-                            let key = ("lighting", lo.output_type.label(), sampler_id.0);
                             if let std::collections::hash_map::Entry::Vacant(slot) =
                                 state.lighting_senders.entry(sampler_id)
                                 && state.senders.due(key)
@@ -4072,8 +4071,9 @@ impl EffectPlugin for KovvbojRootPlugin {
                                     .map(|sender| _ = slot.insert(sender))
                                     .map_err(anyhow::Error::from);
                                 if built.is_ok() {
-                                    let made = (lo.output_type.clone(), lo.transport.clone());
-                                    state.lighting_built.insert(sampler_id, made);
+                                    let made =
+                                        lighting_out::wire_as_built(&lo.output_type, &lo.transport);
+                                    state.lighting_built.built(sampler_id, made);
                                 }
                                 state.senders.settle(key, &lo.name, built, engine);
                             }
