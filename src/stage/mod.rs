@@ -1026,7 +1026,7 @@ fn default_gamma() -> f32 {
 }
 
 /// Network/transport settings for a [`LightingOutput`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LightingTransport {
     /// sACN priority (0–200; ignored by Art-Net).
     pub priority: u8,
