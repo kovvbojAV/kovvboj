@@ -163,8 +163,10 @@ pub(crate) fn sample_led_map(
                 (rustjay_ledmap::PointMap::from_ledmap(&map), spans)
             });
         // A map that won't load now (deleted, or read half-written) leaves the
-        // one already playing in place.
-        let playing = led_map.take().and_then(|(_, map)| map);
+        // one already playing in place: only if it's the same file, never
+        // another surface's or another show's.
+        let same_file = |((path, _), _): &(LedMapKey, Option<LedMapSend>)| *path == led.path;
+        let playing = led_map.take().filter(same_file).and_then(|(_, map)| map);
         *led_map = Some((key, loaded.or(playing)));
     }
     let (size, region, quad) = led_tile(&led.quad, stage.canvas_size);
@@ -249,6 +251,10 @@ mod tests {
             );
         }
         let done = wire(&artnet, &transport("10.0.0.22", 44.0));
+        assert!(
+            !settle.rebuild(id, done.as_ref()),
+            "rebuilt before it settled"
+        );
         settle
             .pending
             .insert(id, (done.clone().unwrap(), Instant::now() - SETTLE));

@@ -1,5 +1,6 @@
 //! The discrete pickers — blend, loop and trigger modes — and the one
-//! write every deliberate discrete edit goes through, which ⌘Z can undo.
+//! write every deliberate discrete edit goes through, which ⌘Z can undo; and
+//! a text field that applies its value only when you're done typing.
 
 use super::*;
 
@@ -151,6 +152,83 @@ pub(super) fn set_discrete(
         });
     }
 }
+#[cfg(feature = "projection")]
+/// A single-line text field that edits a draft and writes it to `value` only
+/// on Enter or when it loses focus (Escape drops the draft). A value applied
+/// as it's typed acts on every keystroke: a lighting output was rebuilt to
+/// each half-typed or emptied address, sending to the whole subnet (#40).
+/// Returns the field's response and whether `value` changed.
+pub(super) fn commit_on_blur(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    width: f32,
+    hint: &str,
+) -> (egui::Response, bool) {
+    let key = ui.next_auto_id().with("draft");
+    let mut draft = ui
+        .data(|d| d.get_temp::<String>(key))
+        .unwrap_or_else(|| value.clone());
+    let edit = egui::TextEdit::singleline(&mut draft).desired_width(width);
+    let response = ui.add(edit.hint_text(hint));
+    let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let changed = response.lost_focus() && !escaped && draft != *value;
+    if changed {
+        *value = draft.clone();
+    }
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(key, draft));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(key));
+    }
+    (response, changed)
+}
+
+#[cfg(feature = "projection")]
+/// A lighting output's transport rows in its card's grid: dest IP, priority,
+/// fps. Each applies when you're done with it (Enter, or leaving the field),
+/// not per keystroke: a running sender follows them (#40). Returns whether
+/// any changed.
+pub(super) fn transport_rows(
+    ui: &mut egui::Ui,
+    transport: &mut crate::stage::LightingTransport,
+    kind: &crate::stage::OutputType,
+) -> bool {
+    let mut dirty = false;
+    // Blank sends to the protocol's default, and so does anything that is not
+    // an address — say which, rather than let a typo quietly broadcast.
+    let fallback = match kind {
+        crate::stage::OutputType::ArtNet => "broadcast",
+        _ => "multicast",
+    };
+    let label = ui.label("dest IP");
+    ui.vertical(|ui| {
+        let (field, changed) = commit_on_blur(ui, &mut transport.dest_ip, 150.0, fallback);
+        field.labelled_by(label.id);
+        dirty |= changed;
+        let ip = transport.dest_ip.trim();
+        if !ip.is_empty() && ip.parse::<std::net::Ipv4Addr>().is_err() {
+            let warn = ui.visuals().warn_fg_color;
+            ui.colored_label(warn, format!("Not an IPv4 address — sending {fallback}"));
+        }
+    });
+    ui.end_row();
+    let label = ui.label("priority");
+    let priority = egui::DragValue::new(&mut transport.priority)
+        .speed(1)
+        .range(0..=200);
+    let priority = ui.add(priority.update_while_editing(false));
+    dirty |= priority.labelled_by(label.id).changed();
+    ui.end_row();
+    let label = ui.label("fps");
+    let fps = egui::DragValue::new(&mut transport.fps)
+        .speed(1)
+        .range(1.0..=100.0);
+    let fps = ui.add(fps.update_while_editing(false));
+    dirty |= fps.labelled_by(label.id).changed();
+    ui.end_row();
+    dirty
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +280,27 @@ mod tests {
             ),
             "the pick is one undoable entry"
         );
+    }
+
+    /// A typed address reaches the value only on Enter, never keystroke by
+    /// keystroke (#40).
+    #[cfg(feature = "projection")]
+    #[test]
+    fn a_typed_value_applies_on_enter_only() {
+        let mut harness = egui_kittest::Harness::builder().build_ui_state(
+            |ui, value: &mut String| {
+                commit_on_blur(ui, value, 150.0, "broadcast");
+            },
+            "10.0.0.21".to_string(),
+        );
+        let field = harness.get_by_role(egui::accesskit::Role::TextInput);
+        field.focus();
+        field.type_text("5");
+        harness.run();
+        assert_eq!(harness.state(), "10.0.0.21", "applied while typing");
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(harness.state(), "10.0.0.215");
     }
 
     /// Re-picking the current value is not an edit.
