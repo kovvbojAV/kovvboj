@@ -418,6 +418,8 @@ mod egui_impl {
     use rustjay_gui::egui_widgets::{hud_frame, hud_section_header, status_pill};
     use rustjay_mixer::BlendMode;
     mod combos;
+    #[cfg(feature = "projection")]
+    use combos::transport_rows;
     use combos::{blend_combo, blend_combo_compact, loop_combo, set_discrete, trigger_combo};
     #[cfg(feature = "spatial")]
     mod spatial;
@@ -7590,44 +7592,7 @@ mod egui_impl {
                         }
                         ui.end_row();
 
-                        // Blank sends to the protocol's default, and so does
-                        // anything that is not an address — say which, rather
-                        // than let a typo quietly broadcast.
-                        let fallback =
-                            if light.output_type == OutputType::ArtNet { "broadcast" } else { "multicast" };
-                        let label = ui.label("dest IP");
-                        ui.vertical(|ui| {
-                            dirty |= ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut light.transport.dest_ip)
-                                        .desired_width(150.0)
-                                        .hint_text(fallback),
-                                )
-                                .labelled_by(label.id)
-                                .changed();
-                            let ip = light.transport.dest_ip.trim();
-                            if !ip.is_empty() && ip.parse::<std::net::Ipv4Addr>().is_err() {
-                                ui.colored_label(
-                                    ui.visuals().warn_fg_color,
-                                    format!("Not an IPv4 address — sending {fallback}"),
-                                );
-                            }
-                        });
-                        ui.end_row();
-
-                        let label = ui.label("priority");
-                        dirty |= ui
-                            .add(egui::DragValue::new(&mut light.transport.priority).speed(1).range(0..=200))
-                            .labelled_by(label.id)
-                            .changed();
-                        ui.end_row();
-
-                        let label = ui.label("fps");
-                        dirty |= ui
-                            .add(egui::DragValue::new(&mut light.transport.fps).speed(1).range(1.0..=100.0))
-                            .labelled_by(label.id)
-                            .changed();
-                        ui.end_row();
+                        dirty |= transport_rows(ui, &mut light.transport, &light.output_type);
 
                         let label = ui.label("gamma");
                         dirty |= ui

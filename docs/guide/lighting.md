@@ -32,7 +32,7 @@ has:
 |---|---|
 | ☑ and name | Turn the output on or off, and name it. |
 | **protocol** | **sACN** or **Art-Net**. |
-| **dest IP** | Leave it empty to send sACN multicast, or Art-Net broadcast. Otherwise, put a node's IP here. Anything that isn't an IPv4 address is flagged, and falls back to multicast or broadcast. |
+| **dest IP** | Leave it empty to send sACN multicast, or Art-Net broadcast. Otherwise, put a node's IP here. It applies when you press Enter or leave the field, and only if it's an IPv4 address; Escape cancels. (One saved by an older version that isn't an address is flagged, and falls back to multicast or broadcast.) Priority and fps apply the same way when typed. |
 | **priority** | sACN priority (100 by default). When several sources send the same universe, the higher priority wins. |
 | **fps** | How often to send (44 by default). |
 | **gamma** | Output gamma curve (2.2 by default). LEDs look better with gamma applied. |
@@ -102,10 +102,12 @@ window on macOS (which only hides it), or a dialog that holds the app up. The
 strip goes dark, and you start it again.
 
 Calibration sends its flashes on its own, over sACN multicast. While it runs,
-sACN lighting outputs leave the universes it flashes alone, so nothing fights
-the flashes, the strip's own output included. An Art-Net output isn't held
-back, as nodes number Art-Net and sACN universes differently: switch off an
-Art-Net output on the same node while you calibrate.
+every lighting output leaves the universes it flashes alone, so nothing fights
+the flashes, the strip's own output included. Art-Net universe N is taken as
+sACN universe N, as the LED map's own channels are. A node that numbers them
+differently (Art-Net 0 as sACN 1, say) can still get its Art-Net output over
+the flashes: switch that output off while you calibrate. An Art-Net-only node
+can't be calibrated, and its outputs on those universes pause for the run.
 
 ### 2. Play back (LED surface)
 

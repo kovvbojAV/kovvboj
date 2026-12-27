@@ -191,10 +191,10 @@ const BUDGET: usize = 1500;
 /// may not grow past its row; once it is at or under the budget (or gone), its
 /// row must be removed. Split by concern, never raise a row.
 const OVER_BUDGET: &[(&str, usize)] = &[
-    ("src/ui/mod.rs", 8701),
-    ("src/lib.rs", 5929),
+    ("src/ui/mod.rs", 8666),
+    ("src/lib.rs", 5800),
     ("src/stage/mod.rs", 2020),
-    ("src/shell.rs", 1985),
+    ("src/shell.rs", 1937),
 ];
 
 fn file_size(root: &Path) -> Result<(), String> {

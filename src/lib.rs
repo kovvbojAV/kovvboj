@@ -239,6 +239,8 @@ mod app_commands;
 pub mod control;
 #[cfg(feature = "projection")]
 mod dmx;
+#[cfg(feature = "projection")]
+mod lighting_out;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod persistence;
@@ -253,6 +255,10 @@ pub mod spatial;
 pub mod stage;
 #[cfg(all(feature = "projection", feature = "mixer"))]
 mod stage_sync;
+#[cfg(feature = "projection")]
+pub use lighting_out::{LedMapKey, LedMapSend, led_map_key};
+#[cfg(feature = "projection")]
+use lighting_out::{build_dmx_sender, sample_led_map, without_universes};
 pub mod thumbs;
 #[cfg(feature = "mixer")]
 mod undo;
@@ -422,14 +428,15 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub projection_handle: Option<std::sync::Arc<std::sync::Mutex<dyn std::any::Any + Send>>>,
-    /// The LED surface's map, by the path it was loaded from: the sampler and
-    /// the channels it takes, or `None` if it would not load (retried when the
-    /// path changes).
+    /// The LED surface's map, by its file as loaded (path and modification
+    /// time): the sampler and the channels it takes, or `None` if it has never
+    /// loaded. Reloaded when the file changes; a reload that fails keeps the
+    /// map already playing.
     #[serde(skip)]
     #[cfg(feature = "projection")]
-    pub led_map: Option<(String, Option<LedMapSend>)>,
-    /// The universes a running LED calibration flashes, which sACN lighting
-    /// outputs leave to it. Set by the shell every frame; empty when idle.
+    pub led_map: Option<(LedMapKey, Option<LedMapSend>)>,
+    /// The universes a running LED calibration flashes, which every lighting
+    /// output leaves to it (Art-Net universe N taken as sACN universe N). Set by the shell every frame; empty when idle.
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub calibrating_universes: Option<std::sync::Arc<std::sync::Mutex<Vec<u16>>>>,
@@ -437,6 +444,11 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "projection")]
     pub led_sampler: Option<rustjay_projection::SamplerId>,
+    /// What each lighting sender was built with: a settled change of protocol
+    /// or transport rebuilds it (#40).
+    #[serde(skip)]
+    #[cfg(feature = "projection")]
+    pub lighting_built: lighting_out::SenderSettle,
     /// Active DMX senders keyed by sampler id. Not serialized; (re)built by the
     /// reconcile loop. Using the sampler id as the key keeps the sender attached
     /// to its output even when outputs are reordered or removed.
@@ -1008,6 +1020,8 @@ impl Default for KovvbojAppState {
             #[cfg(feature = "projection")]
             lighting_senders: std::collections::HashMap::new(),
             #[cfg(feature = "projection")]
+            lighting_built: Default::default(),
+            #[cfg(feature = "projection")]
             lighting_last_frames: std::collections::HashMap::new(),
             #[cfg(feature = "projection")]
             lighting_overlap_warnings: Vec::new(),
@@ -1046,133 +1060,6 @@ impl Default for KovvbojAppState {
             sysmon_frame: 0,
         }
     }
-}
-
-/// Spawn a DMX transmitter for a lighting output's protocol + transport config.
-#[cfg(feature = "projection")]
-fn build_dmx_sender(
-    output_type: &crate::stage::OutputType,
-    transport: &crate::stage::LightingTransport,
-) -> std::io::Result<rustjay_lighting::DmxSender> {
-    use crate::stage::OutputType;
-    use rustjay_lighting::{ArtNetTransport, Dest, DmxTransport, SacnTransport};
-
-    let default_dest = |t: &OutputType| match t {
-        OutputType::ArtNet => Dest::Broadcast,
-        _ => Dest::Multicast,
-    };
-    let dest = if transport.dest_ip.trim().is_empty() {
-        default_dest(output_type)
-    } else {
-        match transport.dest_ip.trim().parse::<std::net::Ipv4Addr>() {
-            Ok(ip) => Dest::Unicast(ip),
-            Err(_) => default_dest(output_type),
-        }
-    };
-
-    let tx: Box<dyn DmxTransport> = match output_type {
-        OutputType::ArtNet => Box::new(ArtNetTransport::new(dest)?),
-        _ => Box::new(SacnTransport::new(dest, transport.priority, "KOVVBOJ")?),
-    };
-    Ok(rustjay_lighting::DmxSender::spawn(tx, transport.fps))
-}
-
-/// Sample the LED surface for the lighting output that carries it: one tile
-/// over the part of the canvas its map is placed on, at canvas resolution,
-/// read back and looked up at each LED. Returns its DMX and the channels it
-/// takes; `None` while no output carries it, or before the first readback.
-/// `frame` without `skip`'s universes, so its sender stops sending them.
-#[cfg(feature = "projection")]
-fn without_universes(
-    frame: &rustjay_lighting::DmxFrame,
-    skip: &[u16],
-) -> rustjay_lighting::DmxFrame {
-    let mut kept = rustjay_lighting::DmxFrame::new();
-    for (universe, data) in frame.iter().filter(|(u, _)| !skip.contains(u)) {
-        kept.set(universe, *data);
-    }
-    kept
-}
-
-/// An LED map loaded for sending: its sampler, and the channels it takes.
-#[cfg(feature = "projection")]
-pub type LedMapSend = (rustjay_ledmap::PointMap, Vec<rustjay_lighting::PatchSpan>);
-
-#[cfg(feature = "projection")]
-fn sample_led_map(
-    stage: &crate::stage::KovvbojStage,
-    led_map: &mut Option<(String, Option<LedMapSend>)>,
-    led_sampler: &mut Option<rustjay_projection::SamplerId>,
-    sub: &mut rustjay_engine::ProjectionSubsystem,
-    active: &mut std::collections::HashSet<rustjay_projection::SamplerId>,
-) -> Option<(rustjay_lighting::DmxFrame, Vec<rustjay_lighting::PatchSpan>)> {
-    let carried = stage.lighting_outputs.iter().any(|o| o.led_map);
-    let Some(led) = stage.led_surface.as_ref().filter(|_| carried) else {
-        // Left out of `active`, the sampler is dropped as stale.
-        *led_sampler = None;
-        return None;
-    };
-    if led_map.as_ref().is_none_or(|(path, _)| *path != led.path) {
-        let loaded = rustjay_ledmap::LedMap::load(&led.path)
-            .inspect_err(|e| log::warn!("[LED] could not load {}: {e:#}", led.path))
-            .ok()
-            .map(|map| {
-                let spans = crate::stage::led_map_spans(&map, "LED");
-                (rustjay_ledmap::PointMap::from_ledmap(&map), spans)
-            });
-        *led_map = Some((led.path.clone(), loaded));
-    }
-    let (size, region, quad) = led_tile(&led.quad, stage.canvas_size);
-    let layout = rustjay_projection::AtlasLayout::from_segments([(size, region)]);
-    let id = match *led_sampler {
-        Some(id) => {
-            sub.update_pixel_sampler(id, layout);
-            id
-        }
-        None => *led_sampler.insert(sub.add_pixel_sampler(layout)?),
-    };
-    active.insert(id);
-    let (px, layout) = sub.pixel_sampler_atlas(id)?;
-    // Mid-resize, the newest readback can still be the old size.
-    let tile = layout.tiles.first()?;
-    if px.len() != (layout.size[0] * layout.size[1] * 4) as usize {
-        return None;
-    }
-    let bgra = rustjay_lighting::demux_tile(
-        px,
-        layout.size[0],
-        tile.offset,
-        tile.size,
-        rustjay_lighting::ScanOrder::default(),
-    )
-    .concat();
-    let (_, Some((map, spans))) = led_map.as_mut()? else {
-        return None;
-    };
-    map.set_placement(Some(quad));
-    Some((
-        map.sample(&bgra, size[0] as usize, size[1] as usize),
-        spans.clone(),
-    ))
-}
-
-/// The tile an LED map is sampled through: its size in pixels (the placed
-/// quad's bounding box at canvas resolution, at most 2048 a side), its region
-/// on the canvas, and the quad in the tile's own 0–1 coordinates.
-#[cfg(feature = "projection")]
-fn led_tile(quad: &[[f32; 2]; 4], canvas: [u32; 2]) -> ([u32; 2], [f32; 4], [[f32; 2]; 4]) {
-    let lo = quad
-        .iter()
-        .fold([1.0f32; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
-    let hi = quad
-        .iter()
-        .fold([0.0f32; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
-    let lo = lo.map(|v| v.clamp(0.0, 1.0));
-    let hi = [hi[0].clamp(lo[0], 1.0), hi[1].clamp(lo[1], 1.0)];
-    let span = [(hi[0] - lo[0]).max(1e-6), (hi[1] - lo[1]).max(1e-6)];
-    let size = [0, 1].map(|a| ((span[a] * canvas[a] as f32).ceil() as u32).clamp(1, 2048));
-    let local = quad.map(|p| [(p[0] - lo[0]) / span[0], (p[1] - lo[1]) / span[1]]);
-    (size, [lo[0], lo[1], hi[0], hi[1]], local)
 }
 
 /// Build an `EffectInstance` + `Deck` from a library `SourceEntry`.
@@ -4165,7 +4052,17 @@ impl EffectPlugin for KovvbojRootPlugin {
                             sub.set_sampler_tile_sources(sampler_id, &tile_sources);
                             let own: Vec<bool> = tile_sources.iter().map(Option::is_some).collect();
 
+                            // A sender is built for one protocol and transport:
+                            // a change on the card, once settled, rebuilds it,
+                            // and only when a build is due (#40).
                             let key = ("lighting", lo.output_type.label(), sampler_id.0);
+                            let wire = lighting_out::wire_as_built(&lo.output_type, &lo.transport);
+                            if state.lighting_built.rebuild(sampler_id, &wire)
+                                && state.senders.due(key)
+                                && let Some(sender) = state.lighting_senders.remove(&sampler_id)
+                            {
+                                sender.shutdown();
+                            }
                             if let std::collections::hash_map::Entry::Vacant(slot) =
                                 state.lighting_senders.entry(sampler_id)
                                 && state.senders.due(key)
@@ -4173,6 +4070,11 @@ impl EffectPlugin for KovvbojRootPlugin {
                                 let built = build_dmx_sender(&lo.output_type, &lo.transport)
                                     .map(|sender| _ = slot.insert(sender))
                                     .map_err(anyhow::Error::from);
+                                if built.is_ok() {
+                                    let made =
+                                        lighting_out::wire_as_built(&lo.output_type, &lo.transport);
+                                    state.lighting_built.built(sampler_id, made);
+                                }
                                 state.senders.settle(key, &lo.name, built, engine);
                             }
 
@@ -4200,14 +4102,12 @@ impl EffectPlugin for KovvbojRootPlugin {
                                         .write_dmx(&mut frame, profile, lo.gamma, &color);
                                 }
                                 // A running calibration flashes these on its
-                                // own; an sACN output sending them too would
-                                // fight it.
-                                // ponytail: sACN outputs only — Art-Net's
-                                // numbering against sACN's is the node's call.
+                                // own; an output sending them too, sACN or
+                                // Art-Net to a node that takes both, would
+                                // fight it (#40).
                                 let calibrating = state.calibrating_universes.as_ref();
                                 let skip = calibrating.map(|u| u.lock().unwrap().clone());
-                                if let Some(skip) =
-                                    skip.filter(|_| lo.output_type == OutputType::Sacn)
+                                if let Some(skip) = skip
                                     && !skip.is_empty()
                                 {
                                     frame = without_universes(&frame, &skip);
@@ -4710,35 +4610,6 @@ fn source_entry_to_api(e: &crate::sources::SourceEntry) -> KovvbojSourceEntry {
 #[cfg(all(test, feature = "mixer"))]
 mod tests {
     use super::*;
-
-    /// A calibration's universes leave the frame; the rest stay as they were.
-    #[cfg(feature = "projection")]
-    #[test]
-    fn without_universes_drops_only_those() {
-        let mut frame = rustjay_lighting::DmxFrame::new();
-        for u in 1..=3 {
-            frame.universe_mut(u)[0] = u as u8;
-        }
-        let kept = without_universes(&frame, &[2]);
-        let universes: Vec<_> = kept.iter().map(|(u, d)| (u, d[0])).collect();
-        assert_eq!(universes, [(1, 1), (3, 3)]);
-    }
-
-    /// The LED tile is the placed quad's box at canvas resolution, clipped to
-    /// the canvas, and the quad lands in the tile's corners.
-    #[cfg(feature = "projection")]
-    #[test]
-    fn led_tile_covers_the_placed_quad_at_canvas_resolution() {
-        let quad = [[0.25, 0.5], [0.75, 0.5], [0.75, 1.0], [0.25, 1.0]];
-        let (size, region, local) = led_tile(&quad, [1920, 1080]);
-        assert_eq!((size, region), ([960, 540], [0.25, 0.5, 0.75, 1.0]));
-        assert_eq!(local, rustjay_ledmap::IDENTITY_QUAD);
-
-        let off_left = [[-0.5, 0.0], [0.5, 0.0], [0.5, 1.0], [-0.5, 1.0]];
-        let (size, region, local) = led_tile(&off_left, [1920, 1080]);
-        assert_eq!((size, region), ([960, 1080], [0.0, 0.0, 0.5, 1.0]));
-        assert_eq!(local[1], [1.0, 0.0]);
-    }
 
     /// The resources root is looked up in a fixed order, and a candidate only
     /// counts when it actually holds the shaders.
