@@ -81,7 +81,7 @@ impl rustjay_projection::ProjectionStage for KovvbojSourceStage {
         output: &wgpu::TextureView,
         _output_size: [u32; 2],
     ) {
-        let (override_view, version, uv_scale, uv_offset, uv_crop) = {
+        let (override_view, version, uv_scale, uv_offset, uv_crop, dim) = {
             let g = self.sync.lock().unwrap_or_else(|e| e.into_inner());
             (
                 g.override_view.clone(),
@@ -89,8 +89,13 @@ impl rustjay_projection::ProjectionStage for KovvbojSourceStage {
                 g.uv_scale,
                 g.uv_offset,
                 g.uv_crop,
+                g.dim,
             )
         };
+        // A layer's own texture is drawn before the mixer's Master Dim, so the
+        // dim is applied here; the master already carries it (#69).
+        self.blit
+            .set_gain(if override_view.is_some() { dim } else { 1.0 });
 
         let source = override_view.as_ref().map(|a| a.as_ref()).unwrap_or(input);
 
@@ -375,6 +380,7 @@ impl rustjay_projection::ProjectionStage for DeckPopoutStage {
 #[cfg(test)]
 mod tests {
     use super::super::{KovvbojSurfacesStage, SourceSync, SurfaceLayer};
+    use super::KovvbojSourceStage;
     use std::sync::{Arc, Mutex};
 
     fn now<F: std::future::Future>(f: F) -> F::Output {
@@ -385,6 +391,90 @@ mod tests {
                 return v;
             }
         }
+    }
+
+    /// An 8×8 texture of one BGRA colour, and a view of it.
+    fn solid(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        bgra: [u8; 4],
+    ) -> (wgpu::Texture, Arc<wgpu::TextureView>) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 8,
+                height: 8,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            &bgra.repeat(64),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(32),
+                rows_per_image: None,
+            },
+            texture.size(),
+        );
+        let view = Arc::new(texture.create_view(&Default::default()));
+        (texture, view)
+    }
+
+    /// The bug (#69): a headless output fed from a layer draws that layer's
+    /// own texture, before the mixer's Master Dim, so it stayed lit at Dim 0
+    /// (on NDI, Syphon, Spout). It's dimmed (colour and alpha) on its way out
+    /// now, and one fed from the master, dimmed already, isn't dimmed twice.
+    /// GPU test: opt in with `RUSTJAY_GPU_TESTS=1`.
+    #[test]
+    fn master_dim_reaches_a_headless_output_on_a_layer_once() {
+        if std::env::var("RUSTJAY_GPU_TESTS").as_deref() != Ok("1") {
+            eprintln!("RUSTJAY_GPU_TESTS != 1, skipping the headless dim GPU test");
+            return;
+        }
+        let instance = wgpu::Instance::default();
+        let adapter = now(instance.request_adapter(&Default::default())).expect("an adapter");
+        let (device, queue) = now(adapter.request_device(&Default::default())).expect("a device");
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let (master_texture, master) = solid(&device, &queue, format, [100, 100, 100, 255]);
+        let (_layer_texture, layer) = solid(&device, &queue, format, [200, 150, 100, 255]);
+        let draw = |view: Option<Arc<wgpu::TextureView>>, dim: f32| {
+            let sync = SourceSync {
+                override_view: view,
+                dim,
+                ..Default::default()
+            };
+            let stage = KovvbojSourceStage::new(&device, format, Arc::new(Mutex::new(sync)));
+            let mut out =
+                rustjay_projection::HeadlessOutput::new(&device, 8, 8, vec![Box::new(stage)]);
+            out.render(&device, &queue, &master, Some(&master_texture), [8, 8]);
+            let start = std::time::Instant::now();
+            while out.latest_frame().is_none() && start.elapsed().as_secs() < 5 {
+                out.poll_readback(&device);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let px = out.latest_frame().expect("a readback");
+            [px[0], px[1], px[2], px[3]]
+        };
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1);
+        let dark = draw(Some(layer.clone()), 0.0);
+        assert_eq!(
+            dark,
+            [0, 0, 0, 0],
+            "a headless output on a layer is lit at Dim 0"
+        );
+        let master_px = draw(None, 0.0);
+        assert!(
+            near(master_px, [100, 100, 100, 255]),
+            "the master was dimmed twice: {master_px:?}"
+        );
     }
 
     /// The bug (#60): Master Dim scales what mixes into the master, but a
@@ -403,36 +493,8 @@ mod tests {
         let (device, queue) = now(adapter.request_device(&Default::default())).expect("a device");
         // The headless output's own format, whatever the working one is.
         let format = wgpu::TextureFormat::Bgra8Unorm;
-        let texture = |bgra: [u8; 4]| {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: wgpu::Extent3d {
-                    width: 8,
-                    height: 8,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            queue.write_texture(
-                texture.as_image_copy(),
-                &bgra.repeat(64),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(32),
-                    rows_per_image: None,
-                },
-                texture.size(),
-            );
-            let view = Arc::new(texture.create_view(&Default::default()));
-            (texture, view)
-        };
-        let (master_texture, master) = texture([100, 100, 100, 255]);
-        let (_layer_texture, layer) = texture([200, 150, 100, 255]);
+        let (master_texture, master) = solid(&device, &queue, format, [100, 100, 100, 255]);
+        let (_layer_texture, layer) = solid(&device, &queue, format, [200, 150, 100, 255]);
         let draw = |view: Option<Arc<wgpu::TextureView>>, dim: f32| {
             let sync = SourceSync {
                 layers: vec![SurfaceLayer {
