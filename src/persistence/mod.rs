@@ -723,6 +723,17 @@ pub fn copy_show(from: &Path, to: &Path) -> std::io::Result<()> {
     copy_dir(&from, to, "recordings")
 }
 
+/// A path picked in Open or handed over by Finder, as a workspace folder: a
+/// folder itself, or the one holding a picked `scene.json`. Any other file
+/// is not a workspace, and opening its folder would start saving a set into
+/// it.
+pub fn workspace_dir(path: &Path) -> Option<PathBuf> {
+    if path.is_dir() {
+        return Some(path.to_path_buf());
+    }
+    (path.file_name()? == "scene.json").then(|| path.parent().map(Path::to_path_buf))?
+}
+
 /// Recently opened workspaces, newest first.
 ///
 /// Global rather than per-workspace — a list that vanished when you switched
@@ -788,6 +799,20 @@ mod tests {
         promote(&mut list, Path::new("/sets/5"));
         assert_eq!(list[0], PathBuf::from("/sets/5"));
         assert_eq!(list.iter().filter(|p| p.ends_with("5")).count(), 1);
+    }
+
+    /// Open and Finder take a workspace or its scene.json, not any file.
+    #[test]
+    fn open_takes_a_workspace_not_any_file() {
+        let root = std::env::temp_dir().join(format!("kv-show-dir-{}", std::process::id()));
+        let show = root.join("Gig.kovvboj");
+        std::fs::create_dir_all(&show).unwrap();
+        std::fs::write(show.join("scene.json"), "{}").unwrap();
+        std::fs::write(root.join("notes.json"), "{}").unwrap();
+        assert_eq!(workspace_dir(&show), Some(show.clone()));
+        assert_eq!(workspace_dir(&show.join("scene.json")), Some(show.clone()));
+        assert_eq!(workspace_dir(&root.join("notes.json")), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Save As makes a whole set: the saved chains come along, the

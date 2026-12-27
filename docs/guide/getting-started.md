@@ -46,7 +46,10 @@ launch, it uses your user data folder:
 The top of the **File** menu shows which workspace is open.
 
 - **New Workspace…** and **Save Workspace As…** ask only for a name, and
-  KOVVBOJ makes a `Name.kovvboj` workspace for you.
+  KOVVBOJ makes a `Name.kovvboj` workspace for you. On a Mac, Finder shows it
+  as a single file: double-click it, or drop it on KOVVBOJ's Dock icon, to
+  open it. To see inside, right-click it and choose **Show Package
+  Contents**.
 - **Save As** brings the workspace's saved chains, groups, and library folders
   along. Recordings stay where they were made.
 - **Open Workspace…** (**⌘O**) opens a `.kovvboj`. To open any other workspace
