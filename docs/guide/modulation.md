@@ -42,7 +42,9 @@ control's OSC address when you click it. See
    - **+ Hit · Kick**, **Snare**, **Hats**, **Bass**, **Beat** or **Bar** binds a
      trigger that fires on each one: the control jumps for a moment, then
      drops back. Use a hit for anything that should fire, like flashing a
-     layer on every kick.
+     layer on every kick. **Bass** hits need the **Onset model** on (see
+     below), and **Bar** fires only with the audio tracker as the tempo
+     source, once it's sure of the beat.
    - **+ Level · *instrument*** binds that instrument's loudness, smoothed like
      a band. A level never fires: in a busy mix it rarely drops to nothing.
    - Under **Existing**, **+** binds a source you've already made, so one LFO
@@ -53,7 +55,9 @@ control's OSC address when you click it. See
 
 Tune an LFO's shape, rate, depth, and tempo division in **View → Modulation**,
 and a hit's **Hold** (how long it stays up) and **Min gap** (the least time
-between two) there too. Set the audio input and gain in **View → Audio**.
+between two) there too. A hit that lands while the last is still held
+presses again: the control drops for 40 ms and comes back, so an envelope
+re-attacks on every hit. Set the audio input and gain in **View → Audio**.
 
 ### MIDI: controller learn
 
@@ -73,7 +77,9 @@ animations all lock to it. It can come from:
   network (with the `link` feature).
 - **Pro DJ Link**: follow Pioneer CDJs and mixers (with the `prodj` feature).
 - **The audio input**: beat detection. This is the default, and it needs
-  nothing extra.
+  nothing extra. Clips with **Sync** on, text animations and **Beat-Sync**
+  crossfades follow the tracker's tempo, so they play at half or double
+  speed if it reads the music that way: **×2** and **÷2** fix it.
 - **Tap tempo**: the tap button in **View → Audio**.
 
 Pick the source in **View → Audio**, which also holds the sync settings.
@@ -90,14 +96,17 @@ Pick the source in **View → Audio**, which also holds the sync settings.
   Tap **TAP** once on the beat to move the beat onto your tap.
 - **LOCK** holds the tempo through breakdowns and silence until you click it
   again.
+- **Beat model** has the tracker follow the learned model instead of the
+  frequency bands. It's off by default.
 - All of these can be learned to a MIDI pad in **MIDI** map mode, and reached
   over OSC and the web remote.
 
 **Beat & Sources** shows the beat, the bar, and each instrument's level and
-hits. The **Onset model** switch there, on by default, finds the hits with
-the learned model: the plain frequency bands also fire on bass notes and
-vocals. It needs a healthy input level. **Beat model**, off by default, has
-the tracker follow the model too.
+hits. Its **Onset model** switch finds the hits with the learned model: the
+plain frequency bands also fire on bass notes and vocals, and only the model
+finds **Bass** hits. It needs a healthy input level. It's on for a new
+install. If you used KOVVBOJ before this version, it starts off: switch it on
+there.
 
 ## More detail
 
