@@ -660,7 +660,8 @@ fn migrate_file(from: &Path, to: &Path) {
 /// The workspace to open when none was chosen.
 ///
 /// A `.kovvboj/` (or pre-rename `.varda/`) in the current directory wins, so a
-/// checkout keeps its set. Otherwise the platform's app-data directory —
+/// checkout keeps its set. Then the last set opened, so a launch picks up
+/// where you left off. Otherwise the platform's app-data directory —
 /// `~/Library/Application Support/KOVVBOJ`, `%APPDATA%\KOVVBOJ`,
 /// `~/.local/share/KOVVBOJ`: an app launched from Finder or a shortcut starts
 /// in `/`, where `./.kovvboj` cannot be written and every save failed.
@@ -673,10 +674,53 @@ pub fn default_workspace() -> Workspace {
     if Path::new(".varda").exists() {
         return Workspace::new(".varda");
     }
+    if let Some(last) = load_recent()
+        .into_iter()
+        .find(|d| Workspace::new(d).exists())
+    {
+        return Workspace::new(last);
+    }
     match dirs::data_dir() {
         Some(data) => Workspace::new(data.join("KOVVBOJ")),
         None => Workspace::new(".kovvboj"),
     }
+}
+
+/// Copy a directory into `to`, leaving out every entry named `skip`, at any
+/// depth.
+pub(crate) fn copy_dir(from: &Path, to: &Path, skip: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)?.flatten() {
+        if entry.file_name() == skip {
+            continue;
+        }
+        let dst = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &dst, skip)?;
+        } else {
+            std::fs::copy(entry.path(), dst)?;
+        }
+    }
+    Ok(())
+}
+
+/// Save As: carry a workspace's own files into `to`: its saved chains and
+/// groups, library folders, an imported set's assets. Recordings stay where
+/// they were made, because they can be gigabytes and are takes, not the set.
+pub fn copy_show(from: &Path, to: &Path) -> std::io::Result<()> {
+    let Ok(from) = from.canonicalize() else {
+        return Ok(()); // never saved: nothing to carry
+    };
+    let to_abs = match (to.parent(), to.file_name()) {
+        (Some(parent), Some(name)) => parent.canonicalize()?.join(name),
+        _ => return Ok(()),
+    };
+    // ponytail: Save As onto itself, or into a folder inside itself, would
+    // copy forever, so it just saves the scene there.
+    if to_abs.starts_with(&from) {
+        return Ok(());
+    }
+    copy_dir(&from, to, "recordings")
 }
 
 /// Recently opened workspaces, newest first.
@@ -744,6 +788,31 @@ mod tests {
         promote(&mut list, Path::new("/sets/5"));
         assert_eq!(list[0], PathBuf::from("/sets/5"));
         assert_eq!(list.iter().filter(|p| p.ends_with("5")).count(), 1);
+    }
+
+    /// Save As makes a whole set: the saved chains come along, the
+    /// recordings stay, and saving into a folder inside the set doesn't copy
+    /// forever.
+    #[test]
+    fn save_as_carries_the_set_but_not_its_recordings() {
+        let root = std::env::temp_dir().join(format!("kv-copy-show-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("Old.kovvboj");
+        for f in ["scene.json", "chains/glow.json", "recordings/take.mov"] {
+            let path = from.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+
+        let to = root.join("New.kovvboj");
+        copy_show(&from, &to).unwrap();
+        assert!(to.join("chains/glow.json").is_file(), "chains come along");
+        assert!(!to.join("recordings").exists(), "recordings stay behind");
+
+        let inside = from.join("Inner.kovvboj");
+        copy_show(&from, &inside).unwrap();
+        assert!(!inside.exists(), "nothing copied into itself");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

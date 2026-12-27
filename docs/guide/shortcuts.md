@@ -7,6 +7,7 @@ On Windows and Linux, use **Ctrl** wherever this page says **⌘**.
 | Keys | Action |
 |---|---|
 | **⌘S** | Save the workspace. Works from anywhere in the window. |
+| **⌘O** | Open a workspace. |
 | **⌘Z** | Undo a structural change (adding, removing, moving, or reordering a layer or effect). |
 | **⇧⌘Z** | Redo. |
 | **⌘T** | **TAKE**: crossfade to the other deck over the TAKE time. |

@@ -33,8 +33,9 @@ don't have a camera, or don't want one, delete that layer with its **×**.
 Everything you build lives in a **workspace**. A workspace is a folder that
 holds your scene, stage, and saved layers, chains, and decks.
 
-KOVVBOJ uses a `.kovvboj` folder in the directory you started it from if one
-exists. Otherwise it uses your user data folder:
+If you start KOVVBOJ from a directory holding a `.kovvboj` folder, it opens
+that. Otherwise it opens the workspace you last had open. On the very first
+launch, it uses your user data folder:
 
 | System | Workspace folder |
 |---|---|
@@ -42,10 +43,18 @@ exists. Otherwise it uses your user data folder:
 | Windows | `%APPDATA%\KOVVBOJ` |
 | Linux | `~/.local/share/KOVVBOJ` |
 
-The top of the **File** menu shows which workspace is open. From the same menu
-you can make new workspaces, open them, and switch between them. Save with
-**⌘S** (**Ctrl+S** on Windows and Linux). KOVVBOJ also saves the current set
-before it switches workspace.
+The top of the **File** menu shows which workspace is open.
+
+- **New Workspace…** and **Save Workspace As…** ask only for a name, and
+  KOVVBOJ makes a `Name.kovvboj` workspace for you.
+- **Save As** brings the workspace's saved chains, groups, and library folders
+  along. Recordings stay where they were made.
+- **Open Workspace…** (**⌘O**) opens a `.kovvboj`. To open any other workspace
+  folder, pick the `scene.json` inside it.
+- **Open Recent** lists the last eight.
+
+Save with **⌘S** (**Ctrl+S** on Windows and Linux). KOVVBOJ also saves the
+current set before it switches workspace.
 
 ## The control window
 
