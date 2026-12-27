@@ -166,6 +166,103 @@ pub use syphon_source::SyphonSource;
 pub use text_source::TextSource;
 pub use watcher::ShaderWatcher;
 
+/// Why an input of `size` can't become a texture on this GPU, if it can't.
+/// One past the limit (a 20000 px panorama, an oversized stream) would be a
+/// wgpu validation panic on the render thread (#66).
+pub(crate) fn oversize(limits: &wgpu::Limits, what: &str, (w, h): (u32, u32)) -> Option<String> {
+    let max = limits.max_texture_dimension_2d;
+    (!rustjay_render::texture::fits(limits, w, h))
+        .then(|| format!("{what} is {w}×{h}, outside this GPU's 1–{max} px texture limit"))
+}
+
+/// Clear a layer whose input is refused: it shows nothing, not the last
+/// frame of whatever it showed before, nor its effects run on their own
+/// output (the channel's texture persists between frames).
+pub(crate) fn clear(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("refused input"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    });
+}
+
+/// Whether a frame of `size` can be uploaded. One that can't isn't: the
+/// caller drops its texture and [`clear`]s the layer, and the user is told
+/// once a size (`refused` keeps the size last said).
+pub(crate) fn frame_fits(
+    limits: &wgpu::Limits,
+    engine: &rustjay_core::EngineState,
+    what: impl FnOnce() -> String,
+    size: (u32, u32),
+    refused: &mut Option<(u32, u32)>,
+) -> bool {
+    if rustjay_render::texture::fits(limits, size.0, size.1) {
+        return true;
+    }
+    if *refused != Some(size)
+        && let Some(why) = oversize(limits, &what(), size)
+    {
+        *refused = Some(size);
+        log::error!("[Sources] {why}");
+        let eight_s = std::time::Duration::from_secs(8);
+        engine.notify(why, rustjay_core::NotificationLevel::Error, eight_s);
+    }
+    false
+}
+
+#[cfg(test)]
+mod oversize_tests {
+    use super::*;
+
+    /// A frame past the GPU's limit is refused with one notice a size, and
+    /// one that fits goes through (#66).
+    #[test]
+    fn an_oversized_frame_is_refused_and_said_once() {
+        let limits = wgpu::Limits::default();
+        let max = limits.max_texture_dimension_2d;
+        let engine = rustjay_core::EngineState::new();
+        let mut refused = None;
+        assert!(frame_fits(
+            &limits,
+            &engine,
+            || "Stream".into(),
+            (max, 16),
+            &mut refused
+        ));
+        for _ in 0..3 {
+            assert!(!frame_fits(
+                &limits,
+                &engine,
+                || "Stream".into(),
+                (max + 1, 16),
+                &mut refused
+            ));
+        }
+        assert!(!frame_fits(
+            &limits,
+            &engine,
+            || "Stream".into(),
+            (16, max + 1),
+            &mut refused
+        ));
+        let notes = engine.notifications.lock().unwrap();
+        assert_eq!(notes.len(), 2, "one notice a size");
+        assert!(
+            notes[0].message.contains("texture limit"),
+            "{}",
+            notes[0].message
+        );
+    }
+}
+
 /// Test-only helpers. Not `#[cfg(test)]`: the integration tests are their own
 /// crate and cannot see a unit-test-only module. It is a ZST with an empty
 /// render, so it costs nothing to carry.

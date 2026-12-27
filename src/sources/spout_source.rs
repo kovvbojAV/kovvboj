@@ -22,6 +22,8 @@ pub struct SpoutSource {
     view: Option<wgpu::TextureView>,
     width: u32,
     height: u32,
+    /// The frame size last refused as too big for this GPU, once said.
+    refused: Option<(u32, u32)>,
 }
 
 impl SpoutSource {
@@ -29,6 +31,7 @@ impl SpoutSource {
         Ok(Self {
             receiver: SpoutInputReceiver::new()?,
             sender_name: sender_name.into(),
+            refused: None,
             connected: false,
             gpu: false,
             pipeline: BlitPipeline::new(device, rustjay_core::working_format()),
@@ -89,7 +92,7 @@ impl EffectInstance for SpoutSource {
         ctx: &mut RenderCtx<'_>,
         _inputs: &[EffectInput<'_>],
         target: RenderTarget<'_>,
-        _engine: &EngineState,
+        engine: &EngineState,
     ) {
         if !self.connected {
             return;
@@ -116,7 +119,14 @@ impl EffectInstance for SpoutSource {
             .pixels()
             .map(|p| w > 0 && h > 0 && p.len() == (w * h * 4) as usize)
             .unwrap_or(false);
-        if have_frame {
+        let what = || format!("Spout {}", self.sender_name);
+        let limits = ctx.device.limits();
+        let fits =
+            have_frame && super::frame_fits(&limits, engine, what, (w, h), &mut self.refused);
+        if have_frame && !fits {
+            (self.texture, self.view) = (None, None);
+        }
+        if fits {
             self.ensure_texture(ctx.device, w, h);
             if let (Some(texture), Some(pixels)) = (self.texture.as_ref(), self.receiver.pixels()) {
                 ctx.queue.write_texture(
@@ -141,6 +151,9 @@ impl EffectInstance for SpoutSource {
             }
         }
 
+        if self.view.is_none() && self.refused.is_some() {
+            super::clear(ctx.encoder, target.view);
+        }
         // texture persists between frames, so we keep showing the last frame
         // even when no new one arrived this tick.
         if let Some(ref view) = self.view {

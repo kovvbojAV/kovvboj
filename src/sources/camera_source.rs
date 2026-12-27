@@ -84,6 +84,8 @@ pub struct CameraSource {
     sampler: wgpu::Sampler,
     width: u32,
     height: u32,
+    /// The frame size last refused as too big for this GPU, once said.
+    refused: Option<(u32, u32)>,
 }
 
 impl CameraSource {
@@ -182,6 +184,7 @@ impl CameraSource {
         Self {
             session: get_session(device_index),
             last_seq: 0,
+            refused: None,
             device_index,
             started: false,
             pipeline,
@@ -291,7 +294,7 @@ impl EffectInstance for CameraSource {
         ctx: &mut RenderCtx<'_>,
         _inputs: &[EffectInput<'_>],
         target: RenderTarget<'_>,
-        _engine: &EngineState,
+        engine: &EngineState,
     ) {
         if !self.started {
             return;
@@ -317,7 +320,16 @@ impl EffectInstance for CameraSource {
                 (new_frame, w, h)
             };
 
-            if let Some(frame) = new_frame {
+            let limits = ctx.device.limits();
+            let what = || format!("Camera {}", self.device_index);
+            let fits = new_frame.is_some()
+                && super::frame_fits(&limits, engine, what, (w, h), &mut self.refused);
+            if new_frame.is_some() && !fits {
+                (self.texture, self.bind_group) = (None, None);
+            }
+            // A frame shorter than its size says (a format the capture loop
+            // doesn't decode) would overrun the upload and panic.
+            if let Some(frame) = new_frame.filter(|f| fits && f.len() == (w * h * 4) as usize) {
                 self.ensure_texture(ctx.device, w, h);
                 if let Some(ref texture) = self.texture {
                     ctx.queue.write_texture(
@@ -343,6 +355,9 @@ impl EffectInstance for CameraSource {
             }
         }
 
+        if self.bind_group.is_none() && self.refused.is_some() {
+            super::clear(ctx.encoder, target.view);
+        }
         if let Some(ref bind_group) = self.bind_group {
             let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("CameraSource Pass"),

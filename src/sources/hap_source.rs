@@ -118,6 +118,12 @@ impl HapSource {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, path: &Path) -> anyhow::Result<Self> {
         let player =
             hap_wgpu::HapPlayer::open(path, Arc::new(device.clone()), Arc::new(queue.clone()))?;
+        // Every frame uploads at the padded size, on the render thread: one
+        // past the GPU's limit would be a validation panic there (#66).
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(why) = super::oversize(&device.limits(), &name, player.padded_dimensions()) {
+            anyhow::bail!(why);
+        }
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("HapSource Shader"),

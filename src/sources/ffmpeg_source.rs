@@ -56,6 +56,10 @@ pub struct FfmpegSource {
     plane_views: Option<(wgpu::TextureView, wgpu::TextureView)>,
     #[cfg(target_os = "macos")]
     nv12_blit: rustjay_mixer::BlitPipeline,
+    /// The frame size last refused as too big for this GPU, once said.
+    refused: Option<(u32, u32)>,
+    /// The file's name, for notices.
+    name: String,
 }
 
 impl FfmpegSource {
@@ -156,6 +160,12 @@ impl FfmpegSource {
         });
 
         Ok(Self {
+            refused: None,
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
             decoder,
             pipeline,
             bind_group_layout,
@@ -393,6 +403,17 @@ impl EffectInstance for FfmpegSource {
 
         // Decode and upload.
         if let Some(frame) = self.decoder.decode_frame() {
+            let size = (frame.width, frame.height);
+            let limits = device.limits();
+            let what = || self.name.clone();
+            if !super::frame_fits(&limits, engine, what, size, &mut self.refused) {
+                (self.texture, self.bind_group) = (None, None);
+                #[cfg(target_os = "macos")]
+                {
+                    self.plane_views = None;
+                }
+                return;
+            }
             #[cfg(target_os = "macos")]
             if let Some(hardware) = frame.hardware.as_ref() {
                 // Nothing to upload — wrap the decoder's own surface. If the
@@ -459,6 +480,9 @@ impl EffectInstance for FfmpegSource {
             return;
         }
 
+        if self.bind_group.is_none() && self.refused.is_some() {
+            super::clear(ctx.encoder, target.view);
+        }
         if let Some(ref bind_group) = self.bind_group {
             let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("FfmpegSource Pass"),
