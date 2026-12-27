@@ -118,9 +118,13 @@ Record in either of two ways:
 Set the codec and folder in **Edit → Settings → Recording**:
 
 - **Codec**: H.264, H.265, AV1, or ProRes 422. ProRes records to `.mov`.
-- **Folder**: by default, a `recordings/` folder inside the open workspace, so
-  recordings stay with their set. **Choose folder…** sends every set's
-  recordings somewhere else.
+- **Folder**: by default, a folder beside the open show named after it, so
+  `Friday.kovvboj` records into `Friday Recordings`, where Finder shows it. A
+  workspace that is a plain folder records into a `recordings/` folder inside
+  it. **Choose folder…** sends every set's recordings somewhere else.
+  On a Mac, opening a show in Documents, on the Desktop or on a removable
+  drive can ask for access to that folder: it's where the show's recordings
+  go. Allow it, or choose a recording folder.
 
 The settings apply to every set, starting with the next recording.
 

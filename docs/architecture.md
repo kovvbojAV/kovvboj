@@ -89,6 +89,8 @@ and OUTPUT modes; everything else opens as windows from the View menu.
   Save As, Revert to Saved — saving the live set before it switches. New and
   Save As ask for a name and make `Name.kovvboj`; Save As copies the
   workspace's files along (`persistence::copy_show`), except `recordings/`.
+  Recordings default to `Name Recordings/` beside a `Name.kovvboj`
+  (`Workspace::default_recordings`), since Finder hides a package's insides.
   Open takes a `.kovvboj` or a workspace's `scene.json`. The Mac app's
   `Info.plist` declares `.kovvboj` a package it owns, so Finder shows one
   file, and a double-click reaches `KovvbojAppState::open_from_finder` each
