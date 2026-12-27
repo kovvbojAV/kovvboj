@@ -23,6 +23,7 @@ mod beat_flash;
 #[cfg(all(test, feature = "projection", feature = "webcam"))]
 mod calibrate_tests;
 mod keys;
+mod mode_switcher;
 mod recording_prefs;
 mod remote;
 mod workspace_menu;
@@ -1293,53 +1294,6 @@ impl KovvbojShell {
                     });
                 });
             });
-    }
-
-    /// MIX / STAGE / OUTPUT, and MIX's focus toggle.
-    ///
-    /// The switcher always stays visible: it costs one row, and hiding it would
-    /// mean leaving focus just to change mode.
-    fn mode_switcher(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            for (mode, label) in Mode::ALL {
-                let text = egui::RichText::new(label)
-                    .size(14.0)
-                    .family(display_family(ui.ctx()));
-                if ui.selectable_label(self.mode == mode, text).clicked() {
-                    self.mode = mode;
-                }
-            }
-            // Only MIX has anything to hide — the other modes drop the library
-            // and inspector on their own, so the button would be inert there.
-            if self.mode == Mode::Mix {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let hint = if self.focus {
-                        "Show the library and inspector (Esc)"
-                    } else {
-                        "Hide the library and inspector"
-                    };
-                    if crate::ui::icons::icon_toggle(
-                        ui,
-                        crate::ui::icons::Icon::Maximize,
-                        hint,
-                        self.focus,
-                    )
-                    .clicked()
-                    {
-                        self.focus = !self.focus;
-                    }
-                });
-            }
-        });
-
-        // Escape leaves focus, but not while the About box (drawn after this)
-        // is up, nor while a field is edited: there it drops the edit.
-        let esc =
-            |i: &mut egui::InputState| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
-        let free = self.about_opened_at.is_none() && !ui.ctx().egui_wants_keyboard_input();
-        if self.focus && free && ui.ctx().input_mut(esc) {
-            self.focus = false;
-        }
     }
 
     /// Every window the View and Edit menus can open.

@@ -32,7 +32,7 @@ has:
 |---|---|
 | ☑ and name | Turn the output on or off, and name it. |
 | **protocol** | **sACN** or **Art-Net**. |
-| **dest IP** | Leave it empty to send sACN multicast, or Art-Net broadcast. Otherwise, put a node's IP here. Anything that isn't an IPv4 address is flagged, and falls back to multicast or broadcast. |
+| **dest IP** | Leave it empty to send sACN multicast, or Art-Net broadcast. Otherwise, put a node's IP here. It applies when you press Enter or leave the field, and only if it's an IPv4 address; Escape cancels. (One saved by an older version that isn't an address is flagged, and falls back to multicast or broadcast.) Priority and fps apply the same way when typed. |
 | **priority** | sACN priority (100 by default). When several sources send the same universe, the higher priority wins. |
 | **fps** | How often to send (44 by default). |
 | **gamma** | Output gamma curve (2.2 by default). LEDs look better with gamma applied. |

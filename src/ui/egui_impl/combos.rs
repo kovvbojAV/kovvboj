@@ -193,7 +193,8 @@ pub(super) fn commit_on_blur(
     if changed {
         *value = draft.clone();
     }
-    if response.has_focus() {
+    // egui's own focus, not the window's: switching to another app keeps it.
+    if ui.memory(|m| m.has_focus(response.id)) {
         ui.data_mut(|d| d.insert_temp(key, (draft, base)));
     } else {
         ui.data_mut(|d| d.remove::<(String, String)>(key));
@@ -364,6 +365,36 @@ mod tests {
         harness.key_press(egui::Key::Escape);
         harness.run();
         assert_eq!(harness.state(), "10.0.0.21", "Escape committed the draft");
+    }
+
+    /// The card's dest IP takes an address or nothing, never other text.
+    #[cfg(feature = "projection")]
+    #[test]
+    fn the_dest_ip_takes_only_an_address() {
+        let transport = crate::stage::LightingTransport {
+            dest_ip: "10.0.0.21".into(),
+            ..Default::default()
+        };
+        let mut harness = egui_kittest::Harness::builder().build_ui_state(
+            |ui, transport: &mut crate::stage::LightingTransport| {
+                egui::Grid::new("t").show(ui, |ui| {
+                    let kind = crate::stage::OutputType::ArtNet;
+                    transport_rows(ui, transport, &kind);
+                });
+            },
+            transport,
+        );
+        let field = harness.get_by_role(egui::accesskit::Role::TextInput);
+        field.focus();
+        field.type_text(".local");
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(
+            harness.state().dest_ip,
+            "10.0.0.21",
+            "a non-address was taken"
+        );
     }
 
     /// Text the field doesn't accept isn't committed.
