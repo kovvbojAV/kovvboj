@@ -19,10 +19,13 @@ use rustjay_gui::egui_theme::{Palette, set_palette};
 use rustjay_gui::egui_widgets::{PillState, status_pill};
 use std::sync::{Arc, Mutex};
 
+mod beat_flash;
 #[cfg(all(test, feature = "projection", feature = "webcam"))]
 mod calibrate_tests;
 mod keys;
 mod remote;
+
+use beat_flash::{advance_beat_phase, beat_flash};
 
 /// Which full-screen workflow the centre column shows.
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -174,21 +177,6 @@ impl Default for KovvbojShell {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Move the tempo flash on by one frame, restarting the cycle on a beat.
-///
-/// Accumulating beats deriving the phase from elapsed time × tempo: the derived
-/// form jumps whenever the BPM changes — further the longer the app has run —
-/// which made a single tap send the flash haywire.
-fn advance_beat_phase(phase: f32, dt: f32, bpm: f32, beat: bool) -> f32 {
-    if beat {
-        return 0.0;
-    }
-    if bpm <= 0.0 {
-        return phase;
-    }
-    (phase + dt * bpm / 60.0).fract()
 }
 
 impl KovvbojShell {
@@ -819,16 +807,11 @@ impl KovvbojShell {
                     .any(|d| d.category == rustjay_core::ParamCategory::Motion),
                 perf,
                 state.effective_bpm(),
-                // Follow the clock the LFO follows. Link and ProDJ give a stable
-                // ramp to lock onto; under Audio the detector fires at irregular
-                // intervals, which is why `stable_beat_phase` refuses it — so
-                // there we free-run and let a tap set the downbeat, exactly as a
-                // tap resets the LFOs.
-                (
-                    state.stable_beat_phase(),
-                    !matches!(state.sync_source, rustjay_core::SyncSource::Audio),
-                    state.audio.last_tap_time,
-                ),
+                // Follow the clock the LFOs follow: Link, ProDJ, or the audio
+                // tracker once it's sure. Without one (`stable_beat_phase` is NaN)
+                // the flash free-runs and a tap sets the beat, as a tap resets
+                // the LFOs.
+                (state.stable_beat_phase(), state.audio.last_tap_time),
                 state.web_enabled,
                 state.osc_enabled,
                 state.recording_active,
@@ -1264,19 +1247,13 @@ impl KovvbojShell {
                         // Advance the flash by this frame's share of a beat, and
                         // restart the cycle on a detected beat. Accumulating keeps
                         // a tempo change from moving where we are in the bar.
-                        let (stable_phase, has_stable_clock, last_tap) = clock;
-                        let phase = if has_stable_clock {
-                            // A real ramp from Link or ProDJ: just read it.
-                            stable_phase
-                        } else {
-                            let dt = ui.input(|i| i.stable_dt).min(0.1);
-                            let tapped = last_tap > self.last_tap_seen;
-                            self.last_tap_seen = last_tap;
-                            self.beat_phase =
-                                advance_beat_phase(self.beat_phase, dt, bpm, tapped);
-                            if bpm > 0.0 { self.beat_phase } else { 1.0 }
-                        };
-                        let flash = (1.0 - phase * 4.0).clamp(0.0, 1.0);
+                        let (stable_phase, last_tap) = clock;
+                        let dt = ui.input(|i| i.stable_dt).min(0.1);
+                        let tapped = last_tap > self.last_tap_seen;
+                        self.last_tap_seen = last_tap;
+                        self.beat_phase = advance_beat_phase(self.beat_phase, dt, bpm, tapped);
+                        let free = if bpm > 0.0 { self.beat_phase } else { 1.0 };
+                        let flash = beat_flash(stable_phase, free);
                         let beat_color = if bpm > 0.0 {
                             let dim = ink_2();
                             let lit = amber();
@@ -1957,44 +1934,6 @@ impl KovvbojShell {
         let size = egui::vec2(width, width / aspect);
         ui.add(egui::Image::new((id, size)).fit_to_exact_size(size));
         ui.separator();
-    }
-}
-
-#[cfg(test)]
-mod beat_flash_tests {
-    use super::advance_beat_phase;
-
-    #[test]
-    fn a_beat_restarts_the_cycle() {
-        assert_eq!(advance_beat_phase(0.73, 0.016, 120.0, true), 0.0);
-    }
-
-    #[test]
-    fn it_advances_a_beat_per_beat() {
-        // 120 BPM is half a second a beat, so a quarter second is half a cycle.
-        let mut phase = 0.0;
-        for _ in 0..25 {
-            phase = advance_beat_phase(phase, 0.01, 120.0, false);
-        }
-        assert!((phase - 0.5).abs() < 0.01, "phase was {phase}");
-    }
-
-    /// The bug: deriving the phase from elapsed time × tempo moved the flash to
-    /// an unrelated point in the bar whenever the tempo changed. Accumulating
-    /// changes the rate and leaves the position alone.
-    #[test]
-    fn a_tempo_change_does_not_move_the_phase() {
-        let phase = 0.4;
-        let slow = advance_beat_phase(phase, 0.016, 60.0, false);
-        let fast = advance_beat_phase(phase, 0.016, 180.0, false);
-        assert!(slow > phase && fast > phase, "both move forward");
-        assert!(fast - phase > slow - phase, "faster tempo moves further");
-        assert!(fast < 0.5, "but neither jumps across the bar: {fast}");
-    }
-
-    #[test]
-    fn a_stopped_clock_leaves_it_where_it_is() {
-        assert_eq!(advance_beat_phase(0.31, 0.016, 0.0, false), 0.31);
     }
 }
 

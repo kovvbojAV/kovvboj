@@ -194,7 +194,7 @@ const OVER_BUDGET: &[(&str, usize)] = &[
     ("src/ui/mod.rs", 8796),
     ("src/lib.rs", 6367),
     ("src/stage/mod.rs", 2020),
-    ("src/shell.rs", 2224),
+    ("src/shell.rs", 2163),
 ];
 
 fn file_size(root: &Path) -> Result<(), String> {
