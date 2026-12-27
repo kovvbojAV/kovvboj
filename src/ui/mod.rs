@@ -417,6 +417,8 @@ mod egui_impl {
     #[cfg(any(feature = "projection", feature = "laser"))]
     use rustjay_gui::egui_widgets::{hud_frame, hud_section_header, status_pill};
     use rustjay_mixer::BlendMode;
+    mod combos;
+    use combos::{blend_combo, blend_combo_compact, loop_combo, set_discrete, trigger_combo};
     #[cfg(feature = "spatial")]
     mod spatial;
     #[cfg(feature = "spatial")]
@@ -484,85 +486,6 @@ mod egui_impl {
                  reporting VIDEO_OUTPUT — if it is empty, load the module with \
                  `modprobe v4l2loopback`.",
             );
-    }
-
-    /// Helper: draw a blend-mode combo bound to a canonical engine param key.
-    /// Blend picker sized for the deck row.
-    ///
-    /// [`blend_combo`] sizes itself to `available_width`, which is right in the
-    /// inspector's vertical stack but ruinous in a right-aligned row — it takes
-    /// the whole line and overlaps the deck name.
-    fn blend_combo_compact(ui: &mut egui::Ui, engine: &mut EngineState, key: &str) {
-        let mut idx = engine.get_param_base(key).unwrap_or(0.0).round() as usize;
-        let prev = idx;
-        let names: Vec<&str> = BlendMode::all().iter().map(|m| m.short_name()).collect();
-        // Four monospace characters and the arrow; 74 left a gap the layer
-        // row could not afford.
-        egui::ComboBox::from_id_salt(key)
-            .width(62.0)
-            .selected_text(*names.get(idx).unwrap_or(&"???"))
-            .show_ui(ui, |ui| {
-                for (i, name) in names.iter().enumerate() {
-                    if ui.selectable_label(idx == i, *name).clicked() {
-                        idx = i;
-                    }
-                }
-            })
-            .response
-            .on_hover_text("Blend mode");
-        if idx != prev {
-            engine.set_param_base(key, idx as f32);
-        }
-    }
-
-    fn blend_combo(ui: &mut egui::Ui, engine: &mut EngineState, key: &str, label: &str) {
-        let mut idx = engine.get_param_base(key).unwrap_or(0.0).round() as usize;
-        let prev = idx;
-        let names: Vec<&str> = BlendMode::all().iter().map(|m| m.short_name()).collect();
-        ui.horizontal(|ui| {
-            let label = ui.label(label);
-            egui::ComboBox::from_id_salt(key)
-                .width(ui.available_width())
-                .selected_text(*names.get(idx).unwrap_or(&"???"))
-                .show_ui(ui, |ui| {
-                    for (i, name) in names.iter().enumerate() {
-                        if ui.selectable_label(idx == i, *name).clicked() {
-                            idx = i;
-                        }
-                    }
-                })
-                .response
-                .labelled_by(label.id);
-        });
-        if idx != prev {
-            engine.set_param_base(key, idx as f32);
-        }
-    }
-
-    /// Helper: draw a loop-mode combo bound to a canonical engine param key.
-    /// 0 = None, 1 = Loop, 2 = PingPong (matches FfmpegSource/HapSource).
-    fn loop_combo(ui: &mut egui::Ui, engine: &mut EngineState, key: &str, label: &str) {
-        let mut idx = engine.get_param_base(key).unwrap_or(1.0).round() as usize;
-        let prev = idx;
-        let names = ["None", "Loop", "PingPong"];
-        ui.horizontal(|ui| {
-            let label = ui.label(label);
-            egui::ComboBox::from_id_salt(key)
-                .width(ui.available_width())
-                .selected_text(*names.get(idx).unwrap_or(&"???"))
-                .show_ui(ui, |ui| {
-                    for (i, name) in names.iter().enumerate() {
-                        if ui.selectable_label(idx == i, *name).clicked() {
-                            idx = i;
-                        }
-                    }
-                })
-                .response
-                .labelled_by(label.id);
-        });
-        if idx != prev {
-            engine.set_param_base(key, idx as f32);
-        }
     }
 
     /// A clip layer: which file, how it is triggered, and where it plays from.
@@ -640,16 +563,23 @@ mod egui_impl {
                 .round() as i32,
         );
         play_button(ui, engine, &format!("{full}playing"), mode);
-        trigger_combo(ui, engine, &format!("{full}mode"));
+        trigger_combo(ui, &mut state.history, engine, &format!("{full}mode"));
         param_slider(ui, engine, &format!("{full}speed"), "Speed", -5.0, 5.0);
         tempo_row(
             ui,
+            &mut state.history,
             engine,
             &format!("{full}sync"),
             &format!("{full}div"),
             None,
         );
-        loop_combo(ui, engine, &format!("{full}loop"), "Loop");
+        loop_combo(
+            ui,
+            &mut state.history,
+            engine,
+            &format!("{full}loop"),
+            "Loop",
+        );
         param_slider(ui, engine, &format!("{full}position"), "Position", 0.0, 1.0);
         if engine.param_index(&format!("{full}in_point")).is_some() {
             param_slider(ui, engine, &format!("{full}in_point"), "In", 0.0, 1.0);
@@ -697,34 +627,6 @@ mod egui_impl {
                     engine.set_param_base(playing_key, if playing { 0.0 } else { 1.0 });
                 }
             }
-        }
-    }
-
-    /// How the `playing` parameter is read: latch, gate or one-shot.
-    fn trigger_combo(ui: &mut egui::Ui, engine: &mut EngineState, key: &str) {
-        let names = ["Latch", "Gate", "One-shot"];
-        let mut idx = engine.get_param_base(key).unwrap_or(0.0).round() as usize;
-        let prev = idx;
-        ui.horizontal(|ui| {
-            ui.label("Trigger");
-            egui::ComboBox::from_id_salt(key)
-                .width(ui.available_width())
-                .selected_text(*names.get(idx).unwrap_or(&"???"))
-                .show_ui(ui, |ui| {
-                    for (i, name) in names.iter().enumerate() {
-                        if ui.selectable_label(idx == i, *name).clicked() {
-                            idx = i;
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(
-                    "Latch: play/pause as told. Gate: plays while held. \
-                     One-shot: one press plays it through once.",
-                );
-        });
-        if idx != prev {
-            engine.set_param_base(key, idx as f32);
         }
     }
 
@@ -911,6 +813,7 @@ mod egui_impl {
         param_slider(ui, engine, &format!("{full}speed"), "Speed", 0.0, 4.0);
         tempo_row(
             ui,
+            &mut state.history,
             engine,
             &format!("{full}sync"),
             &format!("{full}div"),
@@ -946,6 +849,7 @@ mod egui_impl {
     /// effect has no clock to pace.
     fn pacing_block(
         ui: &mut egui::Ui,
+        history: &mut crate::UndoHistory,
         engine: &mut EngineState,
         prefix: &str,
         owner: &str,
@@ -964,8 +868,8 @@ mod egui_impl {
         else {
             return false;
         };
-        draw_param(ui, engine, &speed, owner);
-        tempo_row(ui, engine, &sync_key, &div_key, Some(&reset_key));
+        draw_param(ui, history, engine, &speed, owner);
+        tempo_row(ui, history, engine, &sync_key, &div_key, Some(&reset_key));
         ui.separator();
         true
     }
@@ -974,6 +878,7 @@ mod egui_impl {
     /// a restart button when the thing being synced has a clock to restart.
     fn tempo_row(
         ui: &mut egui::Ui,
+        history: &mut crate::UndoHistory,
         engine: &mut EngineState,
         sync_key: &str,
         div_key: &str,
@@ -987,7 +892,7 @@ mod egui_impl {
                 .on_hover_text("Run this shader's clock off the tempo, not the wall clock")
                 .changed()
             {
-                engine.set_param_base(sync_key, if on { 1.0 } else { 0.0 });
+                set_discrete(history, engine, sync_key, if on { 1.0 } else { 0.0 });
             }
             let mut idx = engine.get_param_base(div_key).unwrap_or(4.0).round() as usize;
             let prev = idx;
@@ -1012,7 +917,7 @@ mod egui_impl {
                 .response
                 .on_hover_text("One loop per this many beats — \"1\" is a bar in 4/4");
             if idx != prev {
-                engine.set_param_base(div_key, idx as f32);
+                set_discrete(history, engine, div_key, idx as f32);
             }
             if let Some(reset) = reset_key {
                 restart_button(ui, engine, reset);
@@ -1395,16 +1300,8 @@ mod egui_impl {
     ///
     /// Mirrors `KovvbojAppState::push_undo`, but takes the stacks as separate
     /// field borrows so it stays callable in the UI's decomposed-borrow style.
-    fn record_undo(
-        undo: &mut Vec<crate::scene::Topology>,
-        redo: &mut Vec<crate::scene::Topology>,
-        snapshot: crate::scene::Topology,
-    ) {
-        undo.push(snapshot);
-        if undo.len() > crate::KovvbojAppState::UNDO_DEPTH {
-            undo.remove(0);
-        }
-        redo.clear();
+    fn record_undo(history: &mut crate::UndoHistory, snapshot: crate::scene::Topology) {
+        history.push(crate::UndoEntry::Topology(snapshot));
     }
 
     /// Apply completed chain-strip drops. Library inserts are queued for
@@ -1485,6 +1382,7 @@ mod egui_impl {
 
     fn draw_param(
         ui: &mut egui::Ui,
+        history: &mut crate::UndoHistory,
         engine: &mut EngineState,
         desc: &ParameterDescriptor,
         owner: &str,
@@ -1568,7 +1466,7 @@ mod egui_impl {
                     .checkbox(&mut on, short_param_name(desc, owner))
                     .changed()
                 {
-                    engine.set_param_base(&desc.id, if on { 1.0 } else { 0.0 });
+                    set_discrete(history, engine, &desc.id, if on { 1.0 } else { 0.0 });
                 }
             }
             ParamType::Enum { variants } => {
@@ -1587,7 +1485,7 @@ mod egui_impl {
                     ui.label(short_param_name(desc, owner));
                 });
                 if idx as f32 != current {
-                    engine.set_param_base(&desc.id, idx as f32);
+                    set_discrete(history, engine, &desc.id, idx as f32);
                 }
             }
         }
@@ -1792,7 +1690,7 @@ mod egui_impl {
             );
             drop(mixer);
             if let Some(snapshot) = undo_snapshot {
-                record_undo(&mut state.undo_stack, &mut state.redo_stack, snapshot);
+                record_undo(&mut state.history, snapshot);
             }
         }
     }
@@ -2074,7 +1972,13 @@ mod egui_impl {
 
         if let Some((full, kind)) = layer_controls {
             param_slider(ui, engine, &format!("{full}opacity"), "Opacity", 0.0, 1.0);
-            blend_combo(ui, engine, &format!("{full}blend"), "Blend");
+            blend_combo(
+                ui,
+                &mut state.history,
+                engine,
+                &format!("{full}blend"),
+                "Blend",
+            );
             // Keying: the row's K switches it, the settings are here. Only
             // what the mode uses is shown — the colour for chroma, invert for
             // luma — so "off" is one combo, not six dead sliders.
@@ -2095,7 +1999,7 @@ mod egui_impl {
                     _ => false,
                 };
                 if shown {
-                    draw_param(ui, engine, desc, &heading);
+                    draw_param(ui, &mut state.history, engine, desc, &heading);
                 }
             }
             ui.label(
@@ -2133,7 +2037,7 @@ mod egui_impl {
                 ui.separator();
                 any = true;
             }
-            any |= pacing_block(ui, engine, full.as_str(), &heading);
+            any |= pacing_block(ui, &mut state.history, engine, full.as_str(), &heading);
             let descriptors = engine.param_descriptors.clone();
             for desc in descriptors.iter() {
                 let Some(rest) = desc.id.strip_prefix(full.as_str()) else {
@@ -2150,7 +2054,7 @@ mod egui_impl {
                 if is_pacing_param(rest) {
                     continue; // drawn by the pacing block above
                 }
-                draw_param(ui, engine, desc, &heading);
+                draw_param(ui, &mut state.history, engine, desc, &heading);
                 any = true;
             }
             if !any {
@@ -2163,7 +2067,7 @@ mod egui_impl {
         }
 
         if let Some(prefix) = prefix {
-            let mut any = pacing_block(ui, engine, &prefix, &heading);
+            let mut any = pacing_block(ui, &mut state.history, engine, &prefix, &heading);
             let descriptors = engine.param_descriptors.clone();
             for desc in descriptors.iter().filter(|d| d.id.starts_with(&prefix)) {
                 // The fader drives the transition's progress; a second control
@@ -2178,7 +2082,7 @@ mod egui_impl {
                 {
                     continue; // drawn by the pacing block above
                 }
-                draw_param(ui, engine, desc, &heading);
+                draw_param(ui, &mut state.history, engine, desc, &heading);
                 any = true;
             }
             if !any {
@@ -2787,6 +2691,7 @@ mod egui_impl {
                                                 }
                                                 blend_combo_compact(
                                                     ui,
+                                                    &mut state.history,
                                                     engine,
                                                     &format!("ch_{uuid}_blend"),
                                                 );
@@ -2890,7 +2795,7 @@ mod egui_impl {
                                                         ui.data(|d| d.get_temp::<u32>(remembered))
                                                             .unwrap_or(1)
                                                     };
-                                                    engine.set_param_base(&key_key, next as f32);
+                                                    set_discrete(&mut state.history, engine, &key_key, next as f32);
                                                     new_selection = Some(crate::Selection::Layer {
                                                         layer: uuid.clone(),
                                                     });
@@ -3249,7 +3154,7 @@ mod egui_impl {
             }
 
             if let Some(snapshot) = undo_snapshot {
-                record_undo(&mut state.undo_stack, &mut state.redo_stack, snapshot);
+                record_undo(&mut state.history, snapshot);
             }
             state.pending_fx_removals.append(&mut fx_removals);
             state.pending_removals.append(&mut removals);

@@ -250,9 +250,13 @@ pub mod sources;
 pub mod spatial;
 pub mod stage;
 pub mod thumbs;
+#[cfg(feature = "mixer")]
+mod undo;
 mod workspace_ops;
 #[cfg(feature = "projection")]
 use stage::KovvbojStage;
+#[cfg(feature = "mixer")]
+pub use undo::{UndoEntry, UndoHistory};
 pub mod shell;
 pub mod splash;
 pub mod ui;
@@ -382,16 +386,18 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "mixer")]
     pub pending_topology: Option<crate::scene::Topology>,
-    /// Graph states to step back through. Structural edits only; see [`push_undo`].
+    /// ⌘Z's history: structural edits (see [`push_undo`]) and the discrete
+    /// ones clicked in the UI.
     ///
     /// [`push_undo`]: KovvbojAppState::push_undo
     #[serde(skip)]
     #[cfg(feature = "mixer")]
-    pub undo_stack: Vec<crate::scene::Topology>,
-    /// States undone and not yet redone. Cleared by any fresh edit.
+    pub history: UndoHistory,
+    /// Param values an undo or redo puts back, handed to the engine on the
+    /// next `prepare()`.
     #[serde(skip)]
     #[cfg(feature = "mixer")]
-    pub redo_stack: Vec<crate::scene::Topology>,
+    pub restore_params: Vec<(String, f32)>,
     /// Build a fresh default graph on the next `prepare()` — how File > New
     /// starts an empty set.
     #[serde(skip)]
@@ -943,86 +949,6 @@ impl KovvbojAppState {
             None => scene,
         }
     }
-
-    /// Manually save the current workspace (scene + stage).
-    #[cfg(feature = "mixer")]
-    /// How many structural edits you can step back through.
-    ///
-    /// Deep enough to cover a run of mistakes, shallow enough that the stack is
-    /// never worth thinking about — each entry is a whole graph description.
-    pub const UNDO_DEPTH: usize = 32;
-
-    /// Record the current graph so the next structural edit can be undone.
-    ///
-    /// Call this *before* mutating, with the mixer already locked. Param edits
-    /// deliberately do not push: they are continuous and driven by MIDI, LFO and
-    /// OSC, so an undo stack of them would be noise rather than history.
-    #[cfg(feature = "mixer")]
-    pub fn push_undo_from(&mut self, mixer: &Mixer) {
-        self.undo_stack.push(crate::scene::Topology::from_mixer(
-            mixer,
-            &self.layer_sources,
-        ));
-        if self.undo_stack.len() > Self::UNDO_DEPTH {
-            self.undo_stack.remove(0);
-        }
-        // A fresh edit invalidates anything that was undone.
-        self.redo_stack.clear();
-    }
-
-    /// [`push_undo_from`](Self::push_undo_from) for callers that do not already
-    /// hold the mixer lock.
-    #[cfg(feature = "mixer")]
-    pub fn push_undo(&mut self) {
-        let snapshot = {
-            let Ok(mixer) = self.mixer.lock() else {
-                return;
-            };
-            crate::scene::Topology::from_mixer(&mixer, &self.layer_sources)
-        };
-        self.undo_stack.push(snapshot);
-        if self.undo_stack.len() > Self::UNDO_DEPTH {
-            self.undo_stack.remove(0);
-        }
-        self.redo_stack.clear();
-    }
-
-    /// Step back one structural edit. Takes effect on the next `prepare()`.
-    ///
-    /// ponytail: replaying a whole topology rebuilds every source, so an undo
-    /// costs a hitch and restarts video playback. Acceptable for structural
-    /// edits; the upgrade path is a diff-based apply that only touches the nodes
-    /// that actually changed.
-    #[cfg(feature = "mixer")]
-    pub fn undo(&mut self) -> bool {
-        let Some(previous) = self.undo_stack.pop() else {
-            return false;
-        };
-        if let Ok(mixer) = self.mixer.lock() {
-            self.redo_stack.push(crate::scene::Topology::from_mixer(
-                &mixer,
-                &self.layer_sources,
-            ));
-        }
-        self.pending_topology = Some(previous);
-        true
-    }
-
-    /// Step forward again after an undo.
-    #[cfg(feature = "mixer")]
-    pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo_stack.pop() else {
-            return false;
-        };
-        if let Ok(mixer) = self.mixer.lock() {
-            self.undo_stack.push(crate::scene::Topology::from_mixer(
-                &mixer,
-                &self.layer_sources,
-            ));
-        }
-        self.pending_topology = Some(next);
-        true
-    }
 }
 
 impl Default for KovvbojAppState {
@@ -1057,9 +983,9 @@ impl Default for KovvbojAppState {
             #[cfg(feature = "mixer")]
             pending_topology: None,
             #[cfg(feature = "mixer")]
-            undo_stack: Vec::new(),
+            history: UndoHistory::default(),
             #[cfg(feature = "mixer")]
-            redo_stack: Vec::new(),
+            restore_params: Vec::new(),
             #[cfg(feature = "mixer")]
             engine_modulation: None,
             #[cfg(feature = "mixer")]
@@ -2852,6 +2778,13 @@ impl EffectPlugin for KovvbojRootPlugin {
             if let Some(topo) = state.pending_topology.take() {
                 self.apply_topology(&topo, device, queue, &state.layer_sources);
                 state.params_dirty_request = true;
+            }
+            // A discrete edit's undo: only its value goes back, applied by the
+            // engine as an app-published param.
+            if !state.restore_params.is_empty()
+                && let Ok(mut q) = engine.app_param_queue.lock()
+            {
+                q.append(&mut state.restore_params);
             }
 
             // File > New into a workspace with no scene: start from the same
@@ -5433,50 +5366,6 @@ mod tests {
         let d = layer_ref(&mixer, "l1");
         assert_eq!(d.chain.len(), 2, "slot restored, not lost");
         assert!(d.chain.iter().any(|s| s.uuid == uuid));
-    }
-
-    #[test]
-    fn undo_stack_caps_depth_and_redo_clears_on_a_fresh_edit() {
-        let mut state = KovvbojAppState::default();
-
-        // More pushes than the cap: the oldest entries fall off the bottom.
-        for _ in 0..(KovvbojAppState::UNDO_DEPTH + 5) {
-            state.push_undo();
-        }
-        assert_eq!(
-            state.undo_stack.len(),
-            KovvbojAppState::UNDO_DEPTH,
-            "the stack must stay capped"
-        );
-
-        assert!(state.undo(), "an undo should be available");
-        assert_eq!(state.redo_stack.len(), 1, "undo feeds the redo stack");
-        assert!(
-            state.pending_topology.is_some(),
-            "undo queues a topology for the next prepare()"
-        );
-
-        state.pending_topology = None;
-        assert!(state.redo(), "a redo should be available");
-        assert!(state.redo_stack.is_empty());
-        assert!(state.pending_topology.is_some());
-
-        // Any fresh edit invalidates the redo history.
-        state.undo();
-        assert_eq!(state.redo_stack.len(), 1);
-        state.push_undo();
-        assert!(
-            state.redo_stack.is_empty(),
-            "a new edit must drop what was undone"
-        );
-    }
-
-    #[test]
-    fn undo_and_redo_report_false_when_there_is_nothing_to_do() {
-        let mut state = KovvbojAppState::default();
-        assert!(!state.undo());
-        assert!(!state.redo());
-        assert!(state.pending_topology.is_none());
     }
 
     /// Restacking must move a layer to the dropped-on layer's position, and

@@ -129,8 +129,7 @@ impl KovvbojAppState {
             }
             self.pending_scene = scene;
             self.layer_sources.clear();
-            self.undo_stack.clear();
-            self.redo_stack.clear();
+            self.history = crate::UndoHistory::default();
         }
         // Re-runs `prepare`'s first-frame block against the new directory:
         // stage, favourites, saved layers/chains/groups.
