@@ -7840,22 +7840,22 @@ mod egui_impl {
     /// ⏺ REC / ⏹ STOP for an output whose type is Recording. Recording is
     /// armed here and nowhere else — a set that reloads does not start rolling.
     #[cfg(feature = "projection")]
-    fn rec_button(ui: &mut egui::Ui, recording: &mut bool) {
-        let resp = if *recording {
+    fn rec_button(ui: &mut egui::Ui, recording: &mut crate::recording::Rec) {
+        let resp = if recording.lit() {
             icon_text_button(ui, Icon::Stop, "STOP", egui::Vec2::ZERO)
         } else {
             // The same dot as the top bar's REC.
             ui.button("● REC")
         };
         if resp
-            .on_hover_text(if *recording {
+            .on_hover_text(if recording.lit() {
                 "Stop recording"
             } else {
                 "Start recording to the folder in Settings → Recording"
             })
             .clicked()
         {
-            *recording = !*recording;
+            recording.set(!recording.lit());
         }
     }
 
@@ -7902,7 +7902,7 @@ mod egui_impl {
                             let status = output_status(
                                 proj.enabled,
                                 proj.window_id.is_some(),
-                                proj.recording,
+                                proj.recording.lit(),
                             );
                             if card_header(ui, &mut proj.enabled, &mut proj.name, status, true).1 {
                                 remove_proj = Some(i);
@@ -7927,7 +7927,7 @@ mod egui_impl {
                                         // switching back to Recording cannot silently
                                         // resume.
                                         if proj.output_type != prev {
-                                            proj.recording = false;
+                                            proj.recording.set(false);
                                             dirty = true;
                                         }
                                     });
@@ -8080,7 +8080,7 @@ mod egui_impl {
                 flow.item(ui, CARD_OUTER, |ui| {
                     ui.push_id(("hl", i), |ui| {
                         output_card(ui, "HEADLESS", |ui| {
-                            let status = output_status(hl.enabled, hl.pushed, hl.recording);
+                            let status = output_status(hl.enabled, hl.pushed, hl.recording.lit());
                             if card_header(ui, &mut hl.enabled, &mut hl.name, status, true).1 {
                                 remove_hl = Some(i);
                             }
@@ -8096,7 +8096,7 @@ mod egui_impl {
                                             rec_button(ui, &mut hl.recording);
                                         }
                                         if hl.output_type != prev {
-                                            hl.recording = false;
+                                            hl.recording.set(false);
                                             dirty = true;
                                         }
                                     });
@@ -8108,7 +8108,7 @@ mod egui_impl {
                                             Some(name) => format!("Record {name}"),
                                             None => "Record the audio input".to_string(),
                                         };
-                                        ui.add_enabled_ui(!hl.recording, |ui| {
+                                        ui.add_enabled_ui(!hl.recording.lit(), |ui| {
                                             dirty |= ui
                                         .checkbox(&mut hl.record_audio, text)
                                         .labelled_by(label.id)

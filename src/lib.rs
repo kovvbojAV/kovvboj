@@ -244,6 +244,7 @@ pub mod mcp;
 pub mod persistence;
 #[cfg(feature = "mixer")]
 pub mod previs;
+pub mod recording;
 pub mod scene;
 pub mod sources;
 #[cfg(feature = "spatial")]
@@ -3932,7 +3933,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                     use crate::stage::OutputType;
                     let mut sink_labels: Vec<String> = Vec::new();
                     let mut enabled_idx = 0;
-                    for (i, proj) in state.stage.projectors.iter().enumerate() {
+                    for (i, proj) in state.stage.projectors.iter_mut().enumerate() {
                         if !proj.enabled {
                             continue;
                         }
@@ -3942,21 +3943,19 @@ impl EffectPlugin for KovvbojRootPlugin {
 
                         // ── Disk recording ──────────────────────────────────
                         // Armed, not just routed: see `KovvbojProjector::recording`.
-                        let want_rec =
-                            matches!(proj.output_type, OutputType::Recording) && proj.recording;
-                        if want_rec && !sub.is_projector_recording(idx) {
-                            let (path, codec) = state
-                                .workspace
-                                .next_recording(&format!("projector_{i}_{}", proj.name));
-                            if let Err(e) =
-                                sub.start_projector_recording(idx, &path, fps, codec.into())
-                            {
-                                log::error!(
-                                    "[Kovvboj] Failed to start projector {i} recording: {e}"
-                                );
+                        let routed = matches!(proj.output_type, OutputType::Recording);
+                        match proj.recording.step(routed, sub.is_projector_recording(idx)) {
+                            recording::Step::Start => {
+                                let (path, codec) = state
+                                    .workspace
+                                    .next_recording(&format!("projector_{i}_{}", proj.name));
+                                let r =
+                                    sub.start_projector_recording(idx, &path, fps, codec.into());
+                                proj.recording.started(r, &proj.name, engine);
                             }
-                        } else if !want_rec && sub.is_projector_recording(idx) {
-                            sub.stop_projector_recording(idx);
+                            recording::Step::Stop => sub.stop_projector_recording(idx),
+                            recording::Step::Lost => recording::lost(&proj.name, engine),
+                            recording::Step::Keep => {}
                         }
 
                         // ── NDI sender ──────────────────────────────────────
@@ -4068,7 +4067,7 @@ impl EffectPlugin for KovvbojRootPlugin {
 
                     // Headless outputs: same level-triggered reconcile as projectors.
                     let mut enabled_idx = 0;
-                    for (i, hl) in state.stage.headless_outputs.iter().enumerate() {
+                    for (i, hl) in state.stage.headless_outputs.iter_mut().enumerate() {
                         if !(hl.enabled && hl.pushed) {
                             continue;
                         }
@@ -4076,34 +4075,33 @@ impl EffectPlugin for KovvbojRootPlugin {
                         enabled_idx += 1;
                         let sender_name = format!("kovvboj — {}", hl.name);
 
-                        let want_rec =
-                            matches!(hl.output_type, OutputType::Recording) && hl.recording;
-                        if want_rec && !sub.is_headless_recording(idx) {
-                            let (path, codec) = state
-                                .workspace
-                                .next_recording(&format!("headless_{i}_{}", hl.name));
-                            let audio = hl
-                                .record_audio
-                                .then(|| engine.audio.selected_device.clone())
-                                .flatten();
-                            if hl.record_audio && audio.is_none() {
-                                log::warn!(
-                                    "[Kovvboj] headless {i} records audio, but the audio window has no input open — recording silent"
+                        let routed = matches!(hl.output_type, OutputType::Recording);
+                        match hl.recording.step(routed, sub.is_headless_recording(idx)) {
+                            recording::Step::Start => {
+                                let (path, codec) = state
+                                    .workspace
+                                    .next_recording(&format!("headless_{i}_{}", hl.name));
+                                let audio = hl
+                                    .record_audio
+                                    .then(|| engine.audio.selected_device.clone())
+                                    .flatten();
+                                if hl.record_audio && audio.is_none() {
+                                    log::warn!(
+                                        "[Kovvboj] headless {i} records audio, but the audio window has no input open — recording silent"
+                                    );
+                                }
+                                let r = sub.start_headless_recording(
+                                    idx,
+                                    &path,
+                                    fps,
+                                    codec.into(),
+                                    audio.as_deref(),
                                 );
+                                hl.recording.started(r, &hl.name, engine);
                             }
-                            if let Err(e) = sub.start_headless_recording(
-                                idx,
-                                &path,
-                                fps,
-                                codec.into(),
-                                audio.as_deref(),
-                            ) {
-                                log::error!(
-                                    "[Kovvboj] Failed to start headless {i} recording: {e}"
-                                );
-                            }
-                        } else if !want_rec && sub.is_headless_recording(idx) {
-                            sub.stop_headless_recording(idx);
+                            recording::Step::Stop => sub.stop_headless_recording(idx),
+                            recording::Step::Lost => recording::lost(&hl.name, engine),
+                            recording::Step::Keep => {}
                         }
 
                         let want_ndi = matches!(hl.output_type, OutputType::Ndi);
