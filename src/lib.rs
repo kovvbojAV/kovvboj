@@ -260,7 +260,7 @@ mod workspace_ops;
 #[cfg(feature = "projection")]
 use stage::KovvbojStage;
 #[cfg(all(feature = "projection", feature = "mixer"))]
-use stage_sync::{sync_surface_layers, sync_surface_source};
+use stage_sync::{sync_headless_sources, sync_surface_layers};
 #[cfg(feature = "mixer")]
 pub use undo::{UndoEntry, UndoHistory};
 pub mod shell;
@@ -4575,24 +4575,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                     sync_surface_layers(&stage.source_syncs[i], &stage.surfaces_for(proj), &mixer);
                 }
 
-                // Headless outputs route their assigned surface the same way,
-                // now that they run a real stage chain rather than a passthrough.
-                let mut enabled_hl = 0;
-                for hl in stage.headless_outputs.iter() {
-                    if !(hl.enabled && hl.pushed) {
-                        continue;
-                    }
-                    let idx = enabled_hl;
-                    enabled_hl += 1;
-                    let Some(sync) = stage.headless_source_syncs.get(idx) else {
-                        continue;
-                    };
-                    let surface = hl
-                        .surface_index
-                        .and_then(|i| stage.surfaces.get(i))
-                        .or_else(|| stage.surfaces.first());
-                    sync_surface_source(sync, surface, &mixer);
-                }
+                sync_headless_sources(stage, &mixer);
             }
 
             true

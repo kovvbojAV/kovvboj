@@ -65,17 +65,12 @@ pub(crate) fn sync_surface_layers(
 /// [`sync_surface_layers`]. Until it was factored out only projectors consumed
 /// their `surface_index`, so a surface assigned to a headless output was
 /// stored, saved, and then ignored while the output emitted the raw master.
-pub(crate) fn sync_surface_source(
+fn sync_surface_source(
     sync: &std::sync::Arc<std::sync::Mutex<crate::stage::SourceSync>>,
     surface: Option<&crate::stage::KovvbojSurface>,
     mixer: &Mixer,
 ) {
     use crate::stage::SurfaceSource;
-    // Read every frame, as projectors' is: a layer's own texture is drawn
-    // before the mixer's Master Dim, so the source stage applies it (#69).
-    if let Ok(mut g) = sync.lock() {
-        g.dim = mixer.master_dim.clamp(0.0, 1.0);
-    }
 
     let source_key = surface.map(|s| s.source.label());
     // Cropping is driven solely by the surface's `uv_crop_rect`
@@ -137,5 +132,28 @@ pub(crate) fn sync_surface_source(
         g.uv_offset = uv_offset;
         g.uv_crop = uv_crop;
         g.version = g.version.wrapping_add(1);
+    }
+}
+
+/// Publish what each headless output draws: its assigned surface, routed the
+/// same way as a projector's, now that they run a real stage chain rather than
+/// a passthrough; and Master Dim, for one drawing a layer's own texture (#69),
+/// on every sync, not only the enabled ones the routing indexes, so none is
+/// left holding an old dim.
+pub(crate) fn sync_headless_sources(stage: &crate::stage::KovvbojStage, mixer: &Mixer) {
+    let dim = mixer.master_dim.clamp(0.0, 1.0);
+    for sync in &stage.headless_source_syncs {
+        sync.lock().map(|mut g| g.dim = dim).ok();
+    }
+    let enabled = stage
+        .headless_outputs
+        .iter()
+        .filter(|hl| hl.enabled && hl.pushed);
+    for (hl, sync) in enabled.zip(&stage.headless_source_syncs) {
+        let surface = hl
+            .surface_index
+            .and_then(|i| stage.surfaces.get(i))
+            .or_else(|| stage.surfaces.first());
+        sync_surface_source(sync, surface, mixer);
     }
 }

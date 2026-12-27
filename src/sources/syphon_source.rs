@@ -16,20 +16,11 @@ pub struct SyphonSource {
     /// When to try connecting again. Retrying every frame costs ~4% of a core
     /// and floods the log at 60 lines a second while the publisher is down.
     next_attempt: std::time::Instant,
-    /// When the last new frame arrived, and when to next look for the
-    /// server in the directory: see `prepare`.
-    last_frame: std::time::Instant,
-    next_listing: std::time::Instant,
     pipeline: BlitPipeline,
 }
 
 /// How long to wait between connection attempts while the server is absent.
 const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// How long without a new frame before checking the server is still there.
-/// A publisher that sends only on change can go quiet for longer, which is
-/// fine: a listed server is left alone.
-const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl SyphonSource {
     pub fn new(
@@ -49,8 +40,6 @@ impl SyphonSource {
             server_uuid,
             initialized: false,
             next_attempt: std::time::Instant::now(),
-            last_frame: std::time::Instant::now(),
-            next_listing: std::time::Instant::now(),
             pipeline,
         }
     }
@@ -79,37 +68,11 @@ impl EffectInstance for SyphonSource {
                 }
                 _ => {
                     self.initialized = true;
-                    self.last_frame = std::time::Instant::now();
                     log::info!("[SyphonSource] Connected to '{}'", self.server_name);
                 }
             }
         }
-        let now = std::time::Instant::now();
-        if self.receiver.try_receive_texture(device, queue) {
-            self.last_frame = now;
-        }
-        // A publisher that crashed or was force-quit never retires its server,
-        // so the client stays "valid" and the layer froze for good (#48).
-        // After a while with no frame, look for the server once a second: gone
-        // from the directory means gone, so reconnect.
-        if self.initialized
-            && now.duration_since(self.last_frame) > STALE_AFTER
-            && now >= self.next_listing
-        {
-            self.next_listing = now + RETRY_INTERVAL;
-            let listed = self.receiver.connected_uuid().is_none_or(|uuid| {
-                let servers = rustjay_io::SyphonDiscovery::new().discover_servers();
-                servers.iter().any(|s| s.uuid == uuid)
-            });
-            if !listed {
-                log::warn!(
-                    "[SyphonSource] '{}' left the directory without retiring — reconnecting",
-                    self.server_name
-                );
-                self.initialized = false;
-                self.next_attempt = now;
-            }
-        }
+        self.receiver.try_receive_texture(device, queue);
     }
 
     fn render_to(
