@@ -24,6 +24,8 @@ pub struct StreamSource {
     param_prefix: String,
     playing_key: String,
     last_playing: bool,
+    /// The frame size last refused as too big for this GPU, once said.
+    refused: Option<(u32, u32)>,
 }
 
 impl StreamSource {
@@ -136,6 +138,7 @@ impl StreamSource {
             param_prefix: String::new(),
             playing_key: String::new(),
             last_playing: true,
+            refused: None,
         })
     }
 
@@ -213,6 +216,10 @@ impl EffectInstance for StreamSource {
         }
 
         if let Some(frame) = self.decoder.decode_frame() {
+            let size = (frame.width, frame.height);
+            if !super::frame_fits(&device.limits(), engine, "Stream", size, &mut self.refused) {
+                return;
+            }
             self.ensure_texture(device, frame.width, frame.height);
             if let Some(ref texture) = self.texture {
                 queue.write_texture(

@@ -84,6 +84,8 @@ pub struct CameraSource {
     sampler: wgpu::Sampler,
     width: u32,
     height: u32,
+    /// The frame size last refused as too big for this GPU, once said.
+    refused: Option<(u32, u32)>,
 }
 
 impl CameraSource {
@@ -182,6 +184,7 @@ impl CameraSource {
         Self {
             session: get_session(device_index),
             last_seq: 0,
+            refused: None,
             device_index,
             started: false,
             pipeline,
@@ -291,7 +294,7 @@ impl EffectInstance for CameraSource {
         ctx: &mut RenderCtx<'_>,
         _inputs: &[EffectInput<'_>],
         target: RenderTarget<'_>,
-        _engine: &EngineState,
+        engine: &EngineState,
     ) {
         if !self.started {
             return;
@@ -317,7 +320,10 @@ impl EffectInstance for CameraSource {
                 (new_frame, w, h)
             };
 
-            if let Some(frame) = new_frame {
+            let limits = ctx.device.limits();
+            if let Some(frame) = new_frame
+                && super::frame_fits(&limits, engine, "Camera", (w, h), &mut self.refused)
+            {
                 self.ensure_texture(ctx.device, w, h);
                 if let Some(ref texture) = self.texture {
                     ctx.queue.write_texture(

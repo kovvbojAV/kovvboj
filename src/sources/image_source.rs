@@ -23,6 +23,10 @@ impl ImageSource {
         let img = image::open(path)?;
         let rgba = img.to_rgba8();
         let (width, height) = rgba.dimensions();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(why) = super::oversize(&device.limits(), &name, (width, height)) {
+            anyhow::bail!(why);
+        }
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Image Source Texture"),
@@ -203,5 +207,46 @@ impl EffectInstance for ImageSource {
         pass.set_vertex_buffer(0, ctx.vertex_buffer.slice(..));
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..6, 0..1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now<F: std::future::Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                return v;
+            }
+        }
+    }
+
+    /// An image past the GPU's texture limit is refused with the reason,
+    /// not a validation panic on the render thread (#66).
+    #[test]
+    fn an_image_too_big_for_the_gpu_is_refused() {
+        if std::env::var("RUSTJAY_GPU_TESTS").as_deref() != Ok("1") {
+            eprintln!("RUSTJAY_GPU_TESTS != 1, skipping the oversized image GPU test");
+            return;
+        }
+        let instance = wgpu::Instance::default();
+        let adapter = now(instance.request_adapter(&Default::default())).expect("an adapter");
+        let (device, queue) = now(adapter.request_device(&Default::default())).expect("a device");
+        let width = device.limits().max_texture_dimension_2d + 1;
+        let dir = std::env::temp_dir().join(format!("kv-image-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("panorama.png");
+        image::RgbaImage::new(width, 16).save(&path).unwrap();
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let made = ImageSource::new(&device, &queue, format, &path);
+        let _ = std::fs::remove_dir_all(&dir);
+        let why = made
+            .err()
+            .expect("an oversized image was accepted")
+            .to_string();
+        assert!(why.contains("texture limit"), "{why}");
     }
 }

@@ -56,6 +56,8 @@ pub struct FfmpegSource {
     plane_views: Option<(wgpu::TextureView, wgpu::TextureView)>,
     #[cfg(target_os = "macos")]
     nv12_blit: rustjay_mixer::BlitPipeline,
+    /// The frame size last refused as too big for this GPU, once said.
+    refused: Option<(u32, u32)>,
 }
 
 impl FfmpegSource {
@@ -156,6 +158,7 @@ impl FfmpegSource {
         });
 
         Ok(Self {
+            refused: None,
             decoder,
             pipeline,
             bind_group_layout,
@@ -393,6 +396,10 @@ impl EffectInstance for FfmpegSource {
 
         // Decode and upload.
         if let Some(frame) = self.decoder.decode_frame() {
+            let size = (frame.width, frame.height);
+            if !super::frame_fits(&device.limits(), engine, "Video", size, &mut self.refused) {
+                return;
+            }
             #[cfg(target_os = "macos")]
             if let Some(hardware) = frame.hardware.as_ref() {
                 // Nothing to upload — wrap the decoder's own surface. If the
