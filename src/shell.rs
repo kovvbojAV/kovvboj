@@ -971,7 +971,7 @@ impl KovvbojShell {
                     ui.menu_button("Edit", |ui| {
                         let (can_undo, can_redo) = app_state
                             .downcast_ref::<crate::KovvbojAppState>()
-                            .map(|s| (!s.undo_stack.is_empty(), !s.redo_stack.is_empty()))
+                            .map(|s| (!s.history.undo.is_empty(), !s.history.redo.is_empty()))
                             .unwrap_or((false, false));
                         if ui
                             .add_enabled(can_undo, egui::Button::new("Undo").shortcut_text(ui.ctx().format_shortcut(&keys::UNDO)))

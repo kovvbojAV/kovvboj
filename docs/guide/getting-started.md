@@ -146,5 +146,12 @@ projector. For more outputs, mapping, and edge blending, see
 ## Undo
 
 **⌘Z** and **⇧⌘Z** undo and redo structural changes: adding, removing, and
-reordering layers and effects. Parameter changes aren't undoable. They're
-continuous, and MIDI, LFOs, and OSC drive them all the time.
+reordering layers and effects.
+
+They also undo the modes and switches you click: a layer's blend, loop, and
+trigger modes, tempo **Sync** and its division, an effect's on/off switches
+and choices, and the **K** keying switch. Only that value goes back, so
+nothing restarts.
+
+Sliders aren't undoable. They're continuous, and MIDI, LFOs, and OSC drive
+them all the time.

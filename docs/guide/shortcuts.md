@@ -8,7 +8,7 @@ On Windows and Linux, use **Ctrl** wherever this page says **⌘**.
 |---|---|
 | **⌘S** | Save the workspace. Works from anywhere in the window. |
 | **⌘O** | Open a workspace. |
-| **⌘Z** | Undo a structural change (adding, removing, moving, or reordering a layer or effect). |
+| **⌘Z** | Undo a structural change (adding, removing, moving, or reordering a layer or effect), or a mode or switch you clicked (see [Undo](getting-started.md#undo)). |
 | **⇧⌘Z** | Redo. |
 | **⌘T** | **TAKE**: crossfade to the other deck over the TAKE time. |
 | **⇧⌘A** / **⇧⌘B** | Mute or unmute deck A / deck B. |
@@ -20,8 +20,8 @@ On Windows and Linux, use **Ctrl** wherever this page says **⌘**.
 | **⌘-click** or **Shift-click** a layer | Add it to the pick, to make a group. |
 | **Enter** | Confirm a name you're typing (deck, chain, layer). |
 
-Parameter changes aren't undoable, because they're continuous and MIDI,
-LFOs, and OSC move them all the time.
+Sliders aren't undoable, because they're continuous and MIDI, LFOs, and OSC
+move them all the time.
 
 ## Projector windows
 

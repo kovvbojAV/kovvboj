@@ -76,9 +76,13 @@ and OUTPUT modes; everything else opens as windows from the View menu.
 - **FX chains** — two places FX live: per layer, and master. Reorder within a
   chain or move an effect between chains by dragging its chip; click a chip's
   dot to bypass it.
-- **Undo/redo** — ⌘Z / ⇧⌘Z cover structural edits: adding, removing, moving
-  and re-ordering layers and effects. Parameter changes are deliberately not
-  undoable — they are continuous and driven by MIDI/LFO/OSC.
+- **Undo/redo** — ⌘Z / ⇧⌘Z cover structural edits (adding, removing, moving
+  and re-ordering layers and effects), which replay the whole graph, and
+  discrete edits clicked in the UI (blend, loop and trigger modes, tempo sync
+  and division, an effect's switches and choices, the keying switch), which
+  put back just that value (`UndoEntry::Param`, set through `set_discrete`).
+  Sliders are deliberately not undoable — they are continuous, and MIDI, LFOs
+  and OSC drive the same values.
 - **Workspaces** — a workspace is a directory (`.kovvboj/` beside the app by
   default): scene, stage and your saved layers/chains/groups. The File
   menu makes and switches them — New, Open (⌘O), Open Recent, Save (⌘S),
