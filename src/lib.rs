@@ -4056,8 +4056,8 @@ impl EffectPlugin for KovvbojRootPlugin {
                             // a change on the card, once settled, rebuilds it,
                             // and only when a build is due (#40).
                             let key = ("lighting", lo.output_type.label(), sampler_id.0);
-                            let wire = lighting_out::wire(&lo.output_type, &lo.transport);
-                            if state.lighting_built.rebuild(sampler_id, wire.as_ref())
+                            let wire = lighting_out::wire_as_built(&lo.output_type, &lo.transport);
+                            if state.lighting_built.rebuild(sampler_id, &wire)
                                 && state.senders.due(key)
                                 && let Some(sender) = state.lighting_senders.remove(&sampler_id)
                             {

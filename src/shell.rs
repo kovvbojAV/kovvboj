@@ -1332,14 +1332,12 @@ impl KovvbojShell {
             }
         });
 
-        // Escape leaves focus, but only while the About box is down — that
-        // reads Escape too, and it is drawn after this.
-        if self.focus
-            && self.about_opened_at.is_none()
-            && ui
-                .ctx()
-                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
+        // Escape leaves focus, but not while the About box (drawn after this)
+        // is up, nor while a field is edited: there it drops the edit.
+        let esc =
+            |i: &mut egui::InputState| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+        let free = self.about_opened_at.is_none() && !ui.ctx().egui_wants_keyboard_input();
+        if self.focus && free && ui.ctx().input_mut(esc) {
             self.focus = false;
         }
     }

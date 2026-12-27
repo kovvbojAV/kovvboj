@@ -33,15 +33,6 @@ pub(crate) fn wire_as_built(kind: &OutputType, transport: &LightingTransport) ->
     }
 }
 
-/// The wire these settings ask for, or `None` while the address is half
-/// typed (not empty, not an address): then the running sender is kept, rather
-/// than one sending to the broadcast/multicast fallback a keystroke at a time.
-pub(crate) fn wire(kind: &OutputType, transport: &LightingTransport) -> Option<Wire> {
-    let text = transport.dest_ip.trim();
-    let typed = text.is_empty() || text.parse::<std::net::Ipv4Addr>().is_ok();
-    typed.then(|| wire_as_built(kind, transport))
-}
-
 /// How long changed settings must hold before their sender is rebuilt:
 /// typing an address or dragging a value is one rebuild, not one per step.
 const SETTLE: Duration = Duration::from_millis(400);
@@ -62,11 +53,11 @@ impl SenderSettle {
     }
 
     /// Whether `id`'s running sender should give way to one for `now`: they
-    /// differ, and `now` has held for [`SETTLE`]. Never while `now` is half
-    /// typed (`None`), or before a sender was built.
-    pub(crate) fn rebuild(&mut self, id: SamplerId, now: Option<&Wire>) -> bool {
+    /// differ, and `now` has held for [`SETTLE`]. Never before a sender was
+    /// built. (The card applies an address only once it's typed and valid.)
+    pub(crate) fn rebuild(&mut self, id: SamplerId, now: &Wire) -> bool {
         let built = self.built.get(&id);
-        let Some(now) = now.filter(|now| built.is_some_and(|b| b != *now)) else {
+        let Some(now) = Some(now).filter(|now| built.is_some_and(|b| b != *now)) else {
             self.pending.remove(&id);
             return false;
         };
@@ -228,10 +219,9 @@ pub(crate) fn led_tile(
 mod tests {
     use super::*;
 
-    /// A sender is rebuilt once for settled settings: not while an address is
-    /// half typed (that sent to the broadcast fallback a keystroke at a time),
-    /// not on every step of a drag, and not for a change that doesn't reach
-    /// the wire (#40).
+    /// A sender is rebuilt once its settings settle: not on the first sight
+    /// of a change (a drag goes through many), once it has held, and never
+    /// for a change that doesn't reach the wire (#40).
     #[test]
     fn a_sender_is_rebuilt_once_its_settings_settle() {
         let id = SamplerId(7);
@@ -243,34 +233,23 @@ mod tests {
         let artnet = OutputType::ArtNet;
         let mut settle = SenderSettle::default();
         settle.built(id, wire_as_built(&artnet, &transport("10.0.0.21", 44.0)));
-        for typed in ["", "1", "10.", "10.0.0.", "10.0.0.2", "10.0.0.22"] {
-            let now = wire(&artnet, &transport(typed, 44.0));
-            assert!(
-                !settle.rebuild(id, now.as_ref()),
-                "rebuilt mid-edit at {typed:?}"
-            );
-        }
-        let done = wire(&artnet, &transport("10.0.0.22", 44.0));
+        let same = wire_as_built(&artnet, &transport(" 10.0.0.21 ", 44.0));
         assert!(
-            !settle.rebuild(id, done.as_ref()),
-            "rebuilt before it settled"
+            !settle.rebuild(id, &same),
+            "no change on the wire rebuilt it"
         );
+        let done = wire_as_built(&artnet, &transport("10.0.0.22", 44.0));
+        assert!(!settle.rebuild(id, &done), "rebuilt before it settled");
         settle
             .pending
-            .insert(id, (done.clone().unwrap(), Instant::now() - SETTLE));
-        assert!(
-            settle.rebuild(id, done.as_ref()),
-            "a settled address wasn't applied"
-        );
-        settle.built(id, done.unwrap());
-        let faster = wire(&artnet, &transport("10.0.0.22", 90.0));
+            .insert(id, (done.clone(), Instant::now() - SETTLE));
+        assert!(settle.rebuild(id, &done), "a settled change wasn't applied");
         settle.built(id, wire_as_built(&artnet, &transport("10.0.0.22", 60.0)));
+        let faster = wire_as_built(&artnet, &transport("10.0.0.22", 90.0));
         assert!(
-            !settle.rebuild(id, faster.as_ref()),
+            !settle.rebuild(id, &faster),
             "past the sender's 60 Hz isn't a change"
         );
-        let half = wire(&artnet, &transport("10.0.0.", 60.0));
-        assert!(half.is_none(), "a half-typed address counted");
     }
 
     /// An LED map rewritten in place (a re-calibration, or a broken map

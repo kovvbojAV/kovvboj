@@ -154,31 +154,49 @@ pub(super) fn set_discrete(
 }
 #[cfg(feature = "projection")]
 /// A single-line text field that edits a draft and writes it to `value` only
-/// on Enter or when it loses focus (Escape drops the draft). A value applied
-/// as it's typed acts on every keystroke: a lighting output was rebuilt to
-/// each half-typed or emptied address, sending to the whole subnet (#40).
-/// Returns the field's response and whether `value` changed.
+/// on Enter or when it loses focus, and only text `accept`s; Escape drops the
+/// draft. A value applied as it's typed acts on every keystroke: a lighting
+/// output was rebuilt to each half-typed or emptied address, sending to the
+/// whole subnet (#40). Returns the field's response and whether `value`
+/// changed.
 pub(super) fn commit_on_blur(
     ui: &mut egui::Ui,
     value: &mut String,
     width: f32,
     hint: &str,
+    accept: impl Fn(&str) -> bool,
 ) -> (egui::Response, bool) {
     let key = ui.next_auto_id().with("draft");
-    let mut draft = ui
-        .data(|d| d.get_temp::<String>(key))
-        .unwrap_or_else(|| value.clone());
+    // The draft and the value it started from. A value changed meanwhile by
+    // something else (a show opened, the API) wins over the draft, as egui's
+    // DragValue lets it.
+    let (mut draft, base) = ui
+        .data(|d| d.get_temp::<(String, String)>(key))
+        .filter(|(_, base)| base == value)
+        .unwrap_or_else(|| (value.clone(), value.clone()));
     let edit = egui::TextEdit::singleline(&mut draft).desired_width(width);
     let response = ui.add(edit.hint_text(hint));
-    let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    let changed = response.lost_focus() && !escaped && draft != *value;
+    // From the raw input: a shortcut drawn earlier may have consumed it.
+    let escaped = ui.input(|i| {
+        i.raw.events.iter().any(|e| {
+            matches!(
+                e,
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                }
+            )
+        })
+    });
+    let changed = response.lost_focus() && !escaped && draft != base && accept(&draft);
     if changed {
         *value = draft.clone();
     }
     if response.has_focus() {
-        ui.data_mut(|d| d.insert_temp(key, draft));
+        ui.data_mut(|d| d.insert_temp(key, (draft, base)));
     } else {
-        ui.data_mut(|d| d.remove::<String>(key));
+        ui.data_mut(|d| d.remove::<(String, String)>(key));
     }
     (response, changed)
 }
@@ -202,7 +220,10 @@ pub(super) fn transport_rows(
     };
     let label = ui.label("dest IP");
     ui.vertical(|ui| {
-        let (field, changed) = commit_on_blur(ui, &mut transport.dest_ip, 150.0, fallback);
+        // Empty (the default) or an address: anything else isn't taken.
+        let address =
+            |t: &str| t.trim().is_empty() || t.trim().parse::<std::net::Ipv4Addr>().is_ok();
+        let (field, changed) = commit_on_blur(ui, &mut transport.dest_ip, 150.0, fallback, address);
         field.labelled_by(label.id);
         dirty |= changed;
         let ip = transport.dest_ip.trim();
@@ -289,7 +310,7 @@ mod tests {
     fn a_typed_value_applies_on_enter_only() {
         let mut harness = egui_kittest::Harness::builder().build_ui_state(
             |ui, value: &mut String| {
-                commit_on_blur(ui, value, 150.0, "broadcast");
+                commit_on_blur(ui, value, 150.0, "broadcast", |_| true);
             },
             "10.0.0.21".to_string(),
         );
@@ -301,6 +322,58 @@ mod tests {
         harness.key_press(egui::Key::Enter);
         harness.run();
         assert_eq!(harness.state(), "10.0.0.215");
+    }
+
+    /// A field with `accept` and a shortcut drawn before it that consumes
+    /// Escape, as focus mode's does, with "10.0.0.21" in it, focused and
+    /// typed into.
+    #[cfg(feature = "projection")]
+    fn typed_into(accept: fn(&str) -> bool, text: &str) -> egui_kittest::Harness<'static, String> {
+        let mut harness = egui_kittest::Harness::builder().build_ui_state(
+            move |ui, value: &mut String| {
+                ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                commit_on_blur(ui, value, 150.0, "broadcast", accept);
+            },
+            "10.0.0.21".to_string(),
+        );
+        let field = harness.get_by_role(egui::accesskit::Role::TextInput);
+        field.focus();
+        field.type_text(text);
+        harness.run();
+        harness
+    }
+
+    /// A value changed by something else while the field is focused (a show
+    /// opened, the API) wins over the draft (#90's review).
+    #[cfg(feature = "projection")]
+    #[test]
+    fn an_outside_change_wins_over_a_draft() {
+        let mut harness = typed_into(|_| true, "5");
+        *harness.state_mut() = "2.0.0.50".to_string();
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(harness.state(), "2.0.0.50", "the draft wrote over it");
+    }
+
+    /// Escape drops the draft even after a shortcut drawn earlier consumed it.
+    #[cfg(feature = "projection")]
+    #[test]
+    fn escape_drops_the_draft_even_once_consumed() {
+        let mut harness = typed_into(|_| true, "5");
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(harness.state(), "10.0.0.21", "Escape committed the draft");
+    }
+
+    /// Text the field doesn't accept isn't committed.
+    #[cfg(feature = "projection")]
+    #[test]
+    fn rejected_text_is_not_committed() {
+        let mut harness = typed_into(|t| t.parse::<std::net::Ipv4Addr>().is_ok(), "x");
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(harness.state(), "10.0.0.21", "a non-address was committed");
     }
 
     /// Re-picking the current value is not an edit.
