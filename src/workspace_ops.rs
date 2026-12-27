@@ -129,6 +129,32 @@ impl KovvbojAppState {
     /// stay where they were made.
     pub fn save_workspace_as(&mut self, dir: impl Into<PathBuf>) {
         let dir = dir.into();
+        // Another show there is moved aside, never written over (#56).
+        match crate::persistence::set_aside(&dir, &self.workspace.dir) {
+            Ok(Some(aside)) => self.pending_notices.push((
+                format!(
+                    "The show already at {} is kept as {}",
+                    dir.display(),
+                    aside.display()
+                ),
+                rustjay_core::NotificationLevel::Info,
+            )),
+            Ok(None) => {}
+            Err(e) => {
+                log::error!(
+                    "[Workspace] Save As: couldn't move {} aside: {e}",
+                    dir.display()
+                );
+                self.pending_notices.push((
+                    format!(
+                        "Not saved: {} holds another show, which couldn't be moved aside: {e}",
+                        dir.display()
+                    ),
+                    rustjay_core::NotificationLevel::Error,
+                ));
+                return;
+            }
+        }
         if let Err(e) = crate::persistence::copy_show(&self.workspace.dir, &dir) {
             log::warn!("[Workspace] Save As could not copy the set's files: {e}");
             self.pending_notices.push((

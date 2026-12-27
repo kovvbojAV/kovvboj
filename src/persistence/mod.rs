@@ -736,6 +736,29 @@ pub(crate) fn copy_dir(from: &Path, to: &Path, skip: &str) -> std::io::Result<()
     Ok(())
 }
 
+/// Save As onto another show (#56): move that show aside first, beside it, as
+/// `Name (replaced).kovvboj`, then `(replaced 2)`, …, so nothing of it is lost
+/// or mixed into the new one. Returns where it went; `None` when `to` holds no
+/// show, or is the show being saved.
+pub fn set_aside(to: &Path, current: &Path) -> std::io::Result<Option<PathBuf>> {
+    let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok());
+    if !Workspace::new(to).exists() || same(to, current).is_some_and(|(a, b)| a == b) {
+        return Ok(None);
+    }
+    let stem = to.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = to.extension().map(|e| format!(".{}", e.to_string_lossy()));
+    let ext = ext.unwrap_or_default();
+    let aside = (1..)
+        .map(|n| match n {
+            1 => to.with_file_name(format!("{stem} (replaced){ext}")),
+            n => to.with_file_name(format!("{stem} (replaced {n}){ext}")),
+        })
+        .find(|p| !p.exists())
+        .expect("a free name");
+    std::fs::rename(to, &aside)?;
+    Ok(Some(aside))
+}
+
 /// Save As: carry a workspace's own files into `to`: its saved chains and
 /// groups, library folders, an imported set's assets. Recordings stay where
 /// they were made, because they can be gigabytes and are takes, not the set.
@@ -858,6 +881,34 @@ mod tests {
         assert_eq!(workspace_dir(&show), Some(show.clone()));
         assert_eq!(workspace_dir(&show.join("scene.json")), Some(show.clone()));
         assert_eq!(workspace_dir(&root.join("notes.json")), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Save As onto another show moves that show aside, beside it, instead
+    /// of writing over it (#56).
+    #[test]
+    fn save_as_onto_another_show_keeps_it_aside() {
+        let root = std::env::temp_dir().join(format!("kv-set-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let show = |name: &str, scene: &str| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(dir.join("chains")).unwrap();
+            std::fs::write(dir.join("scene.json"), scene).unwrap();
+            dir
+        };
+        let mine = show("Mine.kovvboj", "mine");
+        let theirs = show("Gig.kovvboj", "theirs");
+        let aside = set_aside(&theirs, &mine).unwrap().expect("set aside");
+        assert_eq!(aside, root.join("Gig (replaced).kovvboj"));
+        let kept = std::fs::read_to_string(aside.join("scene.json")).unwrap();
+        assert_eq!(kept, "theirs", "the other show was lost");
+        assert!(!theirs.exists(), "the new show would mix into the old");
+
+        show("Gig.kovvboj", "theirs again");
+        let again = set_aside(&theirs, &mine).unwrap().expect("set aside");
+        assert_eq!(again, root.join("Gig (replaced 2).kovvboj"));
+        assert_eq!(set_aside(&mine, &mine).unwrap(), None, "saving onto itself");
+        assert_eq!(set_aside(&root.join("Empty.kovvboj"), &mine).unwrap(), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
