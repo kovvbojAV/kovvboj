@@ -246,6 +246,7 @@ pub mod persistence;
 pub mod previs;
 pub mod recording;
 pub mod scene;
+pub mod senders;
 pub mod sources;
 #[cfg(feature = "spatial")]
 pub mod spatial;
@@ -394,6 +395,9 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "mixer")]
     pub history: UndoHistory,
+    /// Output senders whose start failed, retried once a second (#49).
+    #[serde(skip)]
+    pub senders: senders::SenderRetry,
     /// Param values an undo or redo puts back, handed to the engine on the
     /// next `prepare()`.
     #[serde(skip)]
@@ -955,6 +959,7 @@ impl Default for KovvbojAppState {
             pending_topology: None,
             #[cfg(feature = "mixer")]
             history: UndoHistory::default(),
+            senders: Default::default(),
             #[cfg(feature = "mixer")]
             restore_params: Vec::new(),
             #[cfg(feature = "mixer")]
@@ -3960,65 +3965,53 @@ impl EffectPlugin for KovvbojRootPlugin {
 
                         // ── NDI sender ──────────────────────────────────────
                         let want_ndi = matches!(proj.output_type, OutputType::Ndi);
-                        if want_ndi && !sub.is_projector_ndi(idx) {
-                            match sub.start_projector_ndi(idx, &sender_name) {
-                                Ok(_) => engine.notify(
-                                    format!("NDI output started: {sender_name}"),
-                                    rustjay_core::NotificationLevel::Success,
-                                    std::time::Duration::from_secs(3),
-                                ),
-                                Err(e) => engine.notify(
-                                    format!("NDI output failed: {e}"),
-                                    rustjay_core::NotificationLevel::Error,
-                                    std::time::Duration::from_secs(4),
-                                ),
-                            }
-                        } else if !want_ndi && sub.is_projector_ndi(idx) {
-                            sub.stop_projector_ndi(idx);
-                        }
+                        let what = format!("NDI output {sender_name}");
+                        let running = sub.is_projector_ndi(idx);
+                        state
+                            .senders
+                            .reconcile(&what, want_ndi, running, engine, |on| {
+                                if on {
+                                    sub.start_projector_ndi(idx, &sender_name)
+                                } else {
+                                    sub.stop_projector_ndi(idx);
+                                    Ok(())
+                                }
+                            });
 
                         // ── Syphon sender (macOS) ───────────────────────────
                         #[cfg(target_os = "macos")]
                         {
                             let want_syphon = matches!(proj.output_type, OutputType::Syphon);
-                            if want_syphon && !sub.is_projector_syphon(idx) {
-                                match sub.start_projector_syphon(idx, &sender_name) {
-                                    Ok(_) => engine.notify(
-                                        format!("Syphon output started: {sender_name}"),
-                                        rustjay_core::NotificationLevel::Success,
-                                        std::time::Duration::from_secs(3),
-                                    ),
-                                    Err(e) => engine.notify(
-                                        format!("Syphon output failed: {e}"),
-                                        rustjay_core::NotificationLevel::Error,
-                                        std::time::Duration::from_secs(4),
-                                    ),
-                                }
-                            } else if !want_syphon && sub.is_projector_syphon(idx) {
-                                sub.stop_projector_syphon(idx);
-                            }
+                            let what = format!("Syphon output {sender_name}");
+                            let running = sub.is_projector_syphon(idx);
+                            state
+                                .senders
+                                .reconcile(&what, want_syphon, running, engine, |on| {
+                                    if on {
+                                        sub.start_projector_syphon(idx, &sender_name)
+                                    } else {
+                                        sub.stop_projector_syphon(idx);
+                                        Ok(())
+                                    }
+                                });
                         }
 
                         // ── Spout sender (Windows) ──────────────────────────
                         #[cfg(target_os = "windows")]
                         {
                             let want_spout = matches!(proj.output_type, OutputType::Spout);
-                            if want_spout && !sub.is_projector_spout(idx) {
-                                match sub.start_projector_spout(idx, &sender_name) {
-                                    Ok(_) => engine.notify(
-                                        format!("Spout output started: {sender_name}"),
-                                        rustjay_core::NotificationLevel::Success,
-                                        std::time::Duration::from_secs(3),
-                                    ),
-                                    Err(e) => engine.notify(
-                                        format!("Spout output failed: {e}"),
-                                        rustjay_core::NotificationLevel::Error,
-                                        std::time::Duration::from_secs(4),
-                                    ),
-                                }
-                            } else if !want_spout && sub.is_projector_spout(idx) {
-                                sub.stop_projector_spout(idx);
-                            }
+                            let what = format!("Spout output {sender_name}");
+                            let running = sub.is_projector_spout(idx);
+                            state
+                                .senders
+                                .reconcile(&what, want_spout, running, engine, |on| {
+                                    if on {
+                                        sub.start_projector_spout(idx, &sender_name)
+                                    } else {
+                                        sub.stop_projector_spout(idx);
+                                        Ok(())
+                                    }
+                                });
                         }
 
                         // ── V4L2 loopback sender (Linux) ────────────────────
@@ -4028,22 +4021,18 @@ impl EffectPlugin for KovvbojRootPlugin {
                             // Loopback devices must be pre-created (v4l2loopback);
                             // a blank field means /dev/video{10+idx} per projector.
                             let dev = crate::stage::v4l2_device_path(&proj.v4l2_device, 10 + idx);
-                            if want_v4l2 && !sub.is_projector_v4l2(idx) {
-                                match sub.start_projector_v4l2(idx, &dev) {
-                                    Ok(_) => engine.notify(
-                                        format!("V4L2 output started on {dev}"),
-                                        rustjay_core::NotificationLevel::Success,
-                                        std::time::Duration::from_secs(3),
-                                    ),
-                                    Err(e) => engine.notify(
-                                        format!("V4L2 output failed: {e}"),
-                                        rustjay_core::NotificationLevel::Error,
-                                        std::time::Duration::from_secs(4),
-                                    ),
-                                }
-                            } else if !want_v4l2 && sub.is_projector_v4l2(idx) {
-                                sub.stop_projector_v4l2(idx);
-                            }
+                            let what = format!("V4L2 output on {dev}");
+                            let running = sub.is_projector_v4l2(idx);
+                            state
+                                .senders
+                                .reconcile(&what, want_v4l2, running, engine, |on| {
+                                    if on {
+                                        sub.start_projector_v4l2(idx, &dev)
+                                    } else {
+                                        sub.stop_projector_v4l2(idx);
+                                        Ok(())
+                                    }
+                                });
                         }
 
                         // Report what is actually live this frame. Labels are kept
@@ -4105,75 +4094,69 @@ impl EffectPlugin for KovvbojRootPlugin {
                         }
 
                         let want_ndi = matches!(hl.output_type, OutputType::Ndi);
-                        if want_ndi && !sub.is_headless_ndi(idx) {
-                            match sub.start_headless_ndi(idx, &sender_name) {
-                                Ok(_) => engine.notify(
-                                    format!("NDI output started: {sender_name}"),
-                                    rustjay_core::NotificationLevel::Success,
-                                    std::time::Duration::from_secs(3),
-                                ),
-                                Err(e) => engine.notify(
-                                    format!("NDI output failed: {e}"),
-                                    rustjay_core::NotificationLevel::Error,
-                                    std::time::Duration::from_secs(4),
-                                ),
-                            }
-                        } else if !want_ndi && sub.is_headless_ndi(idx) {
-                            sub.stop_headless_ndi(idx);
-                        }
+                        let what = format!("NDI output {sender_name}");
+                        let running = sub.is_headless_ndi(idx);
+                        state
+                            .senders
+                            .reconcile(&what, want_ndi, running, engine, |on| {
+                                if on {
+                                    sub.start_headless_ndi(idx, &sender_name)
+                                } else {
+                                    sub.stop_headless_ndi(idx);
+                                    Ok(())
+                                }
+                            });
 
                         #[cfg(target_os = "macos")]
                         {
                             let want_syphon = matches!(hl.output_type, OutputType::Syphon);
-                            if want_syphon && !sub.is_headless_syphon(idx) {
-                                match sub.start_headless_syphon(idx, &sender_name) {
-                                    Ok(_) => engine.notify(
-                                        format!("Syphon output started: {sender_name}"),
-                                        rustjay_core::NotificationLevel::Success,
-                                        std::time::Duration::from_secs(3),
-                                    ),
-                                    Err(e) => engine.notify(
-                                        format!("Syphon output failed: {e}"),
-                                        rustjay_core::NotificationLevel::Error,
-                                        std::time::Duration::from_secs(4),
-                                    ),
-                                }
-                            } else if !want_syphon && sub.is_headless_syphon(idx) {
-                                sub.stop_headless_syphon(idx);
-                            }
+                            let what = format!("Syphon output {sender_name}");
+                            let running = sub.is_headless_syphon(idx);
+                            state
+                                .senders
+                                .reconcile(&what, want_syphon, running, engine, |on| {
+                                    if on {
+                                        sub.start_headless_syphon(idx, &sender_name)
+                                    } else {
+                                        sub.stop_headless_syphon(idx);
+                                        Ok(())
+                                    }
+                                });
                         }
 
                         #[cfg(target_os = "windows")]
                         {
                             let want_spout = matches!(hl.output_type, OutputType::Spout);
-                            if want_spout && !sub.is_headless_spout(idx) {
-                                if let Err(e) = sub.start_headless_spout(idx, &sender_name) {
-                                    engine.notify(
-                                        format!("Spout output failed: {e}"),
-                                        rustjay_core::NotificationLevel::Error,
-                                        std::time::Duration::from_secs(4),
-                                    );
-                                }
-                            } else if !want_spout && sub.is_headless_spout(idx) {
-                                sub.stop_headless_spout(idx);
-                            }
+                            let what = format!("Spout output {sender_name}");
+                            let running = sub.is_headless_spout(idx);
+                            state
+                                .senders
+                                .reconcile(&what, want_spout, running, engine, |on| {
+                                    if on {
+                                        sub.start_headless_spout(idx, &sender_name)
+                                    } else {
+                                        sub.stop_headless_spout(idx);
+                                        Ok(())
+                                    }
+                                });
                         }
 
                         #[cfg(target_os = "linux")]
                         {
                             let want_v4l2 = matches!(hl.output_type, OutputType::V4l2);
                             let dev = crate::stage::v4l2_device_path(&hl.v4l2_device, 20 + idx);
-                            if want_v4l2 && !sub.is_headless_v4l2(idx) {
-                                if let Err(e) = sub.start_headless_v4l2(idx, &dev) {
-                                    engine.notify(
-                                        format!("V4L2 output failed: {e}"),
-                                        rustjay_core::NotificationLevel::Error,
-                                        std::time::Duration::from_secs(4),
-                                    );
-                                }
-                            } else if !want_v4l2 && sub.is_headless_v4l2(idx) {
-                                sub.stop_headless_v4l2(idx);
-                            }
+                            let what = format!("V4L2 output on {dev}");
+                            let running = sub.is_headless_v4l2(idx);
+                            state
+                                .senders
+                                .reconcile(&what, want_v4l2, running, engine, |on| {
+                                    if on {
+                                        sub.start_headless_v4l2(idx, &dev)
+                                    } else {
+                                        sub.stop_headless_v4l2(idx);
+                                        Ok(())
+                                    }
+                                });
                         }
 
                         if sub.is_headless_ndi(idx) {
@@ -4314,28 +4297,15 @@ impl EffectPlugin for KovvbojRootPlugin {
                             sub.set_sampler_tile_sources(sampler_id, &tile_sources);
                             let own: Vec<bool> = tile_sources.iter().map(Option::is_some).collect();
 
+                            let what = format!("{} output {}", lo.output_type.label(), lo.name);
                             if let std::collections::hash_map::Entry::Vacant(slot) =
                                 state.lighting_senders.entry(sampler_id)
+                                && state.senders.due(&what)
                             {
-                                match build_dmx_sender(&lo.output_type, &lo.transport) {
-                                    Ok(sender) => {
-                                        slot.insert(sender);
-                                        engine.notify(
-                                            format!(
-                                                "{} output started: {}",
-                                                lo.output_type.label(),
-                                                lo.name
-                                            ),
-                                            rustjay_core::NotificationLevel::Success,
-                                            std::time::Duration::from_secs(3),
-                                        );
-                                    }
-                                    Err(e) => engine.notify(
-                                        format!("{} output failed: {e}", lo.output_type.label()),
-                                        rustjay_core::NotificationLevel::Error,
-                                        std::time::Duration::from_secs(4),
-                                    ),
-                                }
+                                let built = build_dmx_sender(&lo.output_type, &lo.transport)
+                                    .map(|sender| _ = slot.insert(sender))
+                                    .map_err(anyhow::Error::from);
+                                state.senders.settle(&what, built, engine);
                             }
 
                             if let Some((px, layout)) = sub.pixel_sampler_atlas(sampler_id) {

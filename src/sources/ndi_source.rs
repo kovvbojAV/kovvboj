@@ -10,6 +10,9 @@ pub struct NdiSource {
     receiver: rustjay_io::NdiReceiver,
     source_name: String,
     started: bool,
+    /// When to try starting the receiver again. Every frame meant a full NDI
+    /// library search on the render thread and a log line, 60 a second (#49).
+    next_attempt: std::time::Instant,
     pipeline: BlitPipeline,
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
@@ -34,6 +37,7 @@ impl NdiSource {
             receiver,
             source_name,
             started: false,
+            next_attempt: std::time::Instant::now(),
             pipeline,
             texture: None,
             view: None,
@@ -118,9 +122,10 @@ impl NdiSource {
 
 impl EffectInstance for NdiSource {
     fn prepare(&mut self, _engine: &EngineState, device: &wgpu::Device, _queue: &wgpu::Queue) {
-        if !self.started {
+        if !self.started && std::time::Instant::now() >= self.next_attempt {
             if let Err(e) = self.receiver.start() {
                 log::warn!("[NdiSource] Failed to start receiver: {}", e);
+                self.next_attempt = std::time::Instant::now() + std::time::Duration::from_secs(1);
             } else {
                 self.started = true;
                 log::info!("[NdiSource] Started receiver for '{}'", self.source_name);
