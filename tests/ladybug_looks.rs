@@ -58,10 +58,40 @@ fn crosshatch_compiles_with_one_to_five_layers() {
     );
 }
 
+const QUALITY: [&str; 3] = ["Low", "Medium", "High"];
+
 #[test]
 fn tone_geometry_compiles_with_a_quality_step() {
     assert_eq!(
         long_labels(&compile("Tone geometry.fs"), "quality"),
-        ["Low", "Medium", "High"]
+        QUALITY
     );
+}
+
+#[test]
+fn quadtree_zoom_compiles_with_a_quality_step() {
+    assert_eq!(
+        long_labels(&compile("Quadtree zoom.fs"), "quality"),
+        QUALITY
+    );
+}
+
+#[test]
+fn edge_pixels_compiles() {
+    compile("Edge pixels.fs");
+}
+
+/// The blur shaders: two blur passes into buffers sized by `$quality`, then
+/// the composite.
+#[test]
+fn the_blur_shaders_compile_with_quality_sized_passes() {
+    for name in ["Contour.fs", "Contour map.fs", "ASCII ghost.fs"] {
+        let isf = compile(name);
+        assert_eq!(long_labels(&isf, "quality"), QUALITY, "{name}");
+        assert_eq!(isf.passes.len(), 3, "{name}: blur, blur, composite");
+        for pass in &isf.passes[..2] {
+            let width = pass.width.as_deref().unwrap_or_default();
+            assert!(width.contains("$quality"), "{name}: pass width {width:?}");
+        }
+    }
 }

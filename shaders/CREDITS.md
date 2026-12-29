@@ -18,7 +18,7 @@ MIT; see [`LICENSES/varda-MIT.txt`](../LICENSES/varda-MIT.txt).
 
 </details>
 
-## Everything else (38 shaders)
+## Everything else (43 shaders)
 
 Shadertoy shaders are CC BY-NC-SA 3.0 unless their author says otherwise;
 glslsandbox entries state no licence. "—" = unknown; fill in when you find it.
@@ -29,13 +29,17 @@ glslsandbox entries state no licence. "—" = unknown; fill in when you find it.
 | `05_PetalBlob.fs` | Joseph Fiola | — | not stated |
 | `28_TurbulentShapes.fs` | Joseph Fiola, based on work by Patricio Gonzalez and @kyndinfo | — | not stated |
 | `36_Hypnocone.fs` | — | [Shadertoy MsjSWw](https://www.shadertoy.com/view/MsjSWw) | CC BY-NC-SA 3.0 (Shadertoy default) |
+| `ASCII ghost.fs` | KOVVBOJ (original; look inspired by Ladybug's ASCII Ghost) | — | MIT OR Apache-2.0 (this repo) |
 | `AuroraWaves.fs` | GhostArcade | — | not stated |
 | `Block outline.fs` | KOVVBOJ (original; look inspired by Ladybug's Outline) | — | MIT OR Apache-2.0 (this repo) |
 | `Bumped_Sinusoidal_Warp_4l2XWK.fs` | — | [Shadertoy 4l2XWK](https://www.shadertoy.com/view/4l2XWK) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `ColorCycle.fs` | GhostArcade | — | not stated |
 | `ConcentricRings.fs` | GhostArcade | — | not stated |
+| `Contour map.fs` | KOVVBOJ (original; look inspired by Ladybug's Contour Map) | — | MIT OR Apache-2.0 (this repo) |
+| `Contour.fs` | KOVVBOJ (original; look inspired by Ladybug's Contour) | — | MIT OR Apache-2.0 (this repo) |
 | `Crosshatch.fs` | KOVVBOJ (original; look inspired by Ladybug's Crosshatch) | — | MIT OR Apache-2.0 (this repo) |
 | `Drunken_Holodeck_XlKSzw.fs` | — | [Shadertoy XlKSzw](https://www.shadertoy.com/view/XlKSzw) | CC BY-NC-SA 3.0 (Shadertoy default) |
+| `Edge pixels.fs` | KOVVBOJ (original; look inspired by Ladybug's Edge Detection) | — | MIT OR Apache-2.0 (this repo) |
 | `Film look.fs` | KOVVBOJ (rewrite; control names from an AI-generated original) | — | MIT OR Apache-2.0 (this repo) |
 | `Geometry Engine.fs` | — | [Shadertoy Xd2XWR](https://www.shadertoy.com/view/Xd2XWR) | CC BY-NC-SA 3.0 (stated) |
 | `Kingdom's_&_Castle_Clouds_4dXczH.fs` | — | [Shadertoy 4dXczH](https://www.shadertoy.com/view/4dXczH) | CC BY-NC-SA 3.0 (Shadertoy default) |
@@ -43,6 +47,7 @@ glslsandbox entries state no licence. "—" = unknown; fill in when you find it.
 | `LSD_Triangle_4tdBRX.fs` | — | [Shadertoy 4tdBRX](https://www.shadertoy.com/view/4tdBRX) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `Liquid_Crystal_Glitch_4ljczt.fs` | MacroMachines; ported for KOVVBOJ | [Shadertoy 4ljczt](https://www.shadertoy.com/view/4ljczt) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `Oil_stain_ll2GRt.fs` | — | [Shadertoy ll2GRt](https://www.shadertoy.com/view/ll2GRt) | CC BY-NC-SA 3.0 (Shadertoy default) |
+| `Quadtree zoom.fs` | KOVVBOJ (original; look inspired by Ladybug's Quadtree Zoom) | — | MIT OR Apache-2.0 (this repo) |
 | `Riso.fs` | KOVVBOJ (original; look inspired by Ladybug's Riso) | — | MIT OR Apache-2.0 (this repo) |
 | `Text Extrude.fs` | KOVVBOJ | — | MIT OR Apache-2.0 (this repo) |
 | `Tone geometry.fs` | KOVVBOJ (original; look inspired by Ladybug's Tone Geometry) | — | MIT OR Apache-2.0 (this repo) |
