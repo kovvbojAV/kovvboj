@@ -111,7 +111,7 @@ it passes here it passes there.
 | fmt | `cargo fmt --all -- --check` | rustfmt-clean. |
 | clippy | `cargo clippy --locked --workspace --all-targets -- -D warnings` | No warnings with default features, on this OS's code paths. |
 | clippy (projection, ndi), clippy (spatial), clippy (no webcam, api) | `--features projection,ndi` / `--features spatial` / `--no-default-features --features mixer,egui,led,projection,api` | The Stage, NDI and 3D builds, and the maintainer harness's build. |
-| test | `cargo test --locked --features spatial --lib --bins --test film_look` | The tests. |
+| test | `cargo test --locked --features spatial --lib --bins --test film_look --test ladybug_looks` | The tests. |
 | test (ui snapshots, Linux) | `cargo test --locked --features projection --test ui_kittest -- --test-threads=1` | The kittest UI snapshots, which are Linux (lavapipe) renders, so on macOS two of them fail by design. |
 
 CI also runs:
