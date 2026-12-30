@@ -3,42 +3,35 @@
 use super::*;
 
 impl KovvbojShell {
-    /// MIX / STAGE / OUTPUT, and MIX's focus toggle.
+    /// MIX / STAGE / OUTPUT, and MIX's focus toggle, in the menu bar: drawn
+    /// beside the library they started wherever it ended.
     ///
-    /// The switcher always stays visible: it costs one row, and hiding it would
-    /// mean leaving focus just to change mode.
+    /// The switcher always stays visible: hiding it would mean leaving focus
+    /// just to change mode.
     pub(super) fn mode_switcher(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            for (mode, label) in Mode::ALL {
-                let text = egui::RichText::new(label)
-                    .size(14.0)
-                    .family(display_family(ui.ctx()));
-                if ui.selectable_label(self.mode == mode, text).clicked() {
-                    self.mode = mode;
-                }
+        ui.add_space(16.0);
+        for (mode, label) in Mode::ALL {
+            let text = egui::RichText::new(label)
+                .size(14.0)
+                .family(display_family(ui.ctx()));
+            if ui.selectable_label(self.mode == mode, text).clicked() {
+                self.mode = mode;
             }
-            // Only MIX has anything to hide — the other modes drop the library
-            // and inspector on their own, so the button would be inert there.
-            if self.mode == Mode::Mix {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let hint = if self.focus {
-                        "Show the library and inspector (Esc)"
-                    } else {
-                        "Hide the library and inspector"
-                    };
-                    if crate::ui::icons::icon_toggle(
-                        ui,
-                        crate::ui::icons::Icon::Maximize,
-                        hint,
-                        self.focus,
-                    )
-                    .clicked()
-                    {
-                        self.focus = !self.focus;
-                    }
-                });
+        }
+        // Only MIX has anything to hide — the other modes drop the library
+        // and inspector on their own, so the button would be inert there.
+        if self.mode == Mode::Mix {
+            let hint = if self.focus {
+                "Show the library and inspector (Esc)"
+            } else {
+                "Hide the library and inspector"
+            };
+            if crate::ui::icons::icon_toggle(ui, crate::ui::icons::Icon::Maximize, hint, self.focus)
+                .clicked()
+            {
+                self.focus = !self.focus;
             }
-        });
+        }
 
         // Escape leaves focus, but not while the About box (drawn after this)
         // is up, nor while a field was being edited: there it drops the edit.

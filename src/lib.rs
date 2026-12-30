@@ -259,6 +259,8 @@ mod stage_sync;
 pub use lighting_out::{LedMapKey, LedMapSend, led_map_key};
 #[cfg(feature = "projection")]
 use lighting_out::{build_dmx_sender, sample_led_map, without_universes};
+#[cfg(feature = "mixer")]
+mod deck_clear;
 pub mod thumbs;
 #[cfg(feature = "mixer")]
 mod undo;
@@ -603,6 +605,10 @@ pub struct KovvbojAppState {
     /// A saved group to recall, and which deck to load it into. `None` puts it
     /// in the free stack, as a group of its own.
     pub pending_group_recall: Option<(crate::scene::SavedGroup, Option<usize>)>,
+    /// A deck to empty (0 A, 1 B), and whether its own FX go too.
+    #[serde(skip)]
+    #[cfg(feature = "mixer")]
+    pub pending_deck_clear: Option<(usize, bool)>,
     /// A master chain the user asked to save, by name.
     #[serde(skip)]
     #[cfg(feature = "mixer")]
@@ -999,6 +1005,8 @@ impl Default for KovvbojAppState {
             pending_group_save: None,
             #[cfg(feature = "mixer")]
             pending_group_recall: None,
+            #[cfg(feature = "mixer")]
+            pending_deck_clear: None,
             #[cfg(feature = "mixer")]
             pending_chain_save: None,
             #[cfg(feature = "mixer")]
@@ -3258,6 +3266,11 @@ impl EffectPlugin for KovvbojRootPlugin {
                 }
             }
 
+            if let Some((deck, fx)) = state.pending_deck_clear.take() {
+                state.push_undo();
+                crate::deck_clear::clear_deck(state, engine, [DECK_A, DECK_B][deck], fx);
+                self.params_dirty = true;
+            }
             if let Some((saved, into_deck)) = state.pending_group_recall.take() {
                 // Built here rather than queued as pending layers: that path
                 // mints its own uuid per layer, which would rekey a second time
@@ -3287,44 +3300,9 @@ impl EffectPlugin for KovvbojRootPlugin {
                 let base = crate::scene::topology_base();
                 let members: Vec<String>;
 
-                // Clear the deck first, with the same sweep a layer removal
-                // does, or the old layers' modulation outlives them. Only when
-                // a deck is being loaded over a deck.
+                // Clear the deck first, only when a deck is loaded over a deck.
                 if let Some(uuid) = deck_uuid.filter(|_| replace) {
-                    let doomed: Vec<String> = {
-                        let mixer = state.mixer.lock().unwrap_or_else(|e| e.into_inner());
-                        mixer
-                            .channels
-                            .iter()
-                            .filter(|c| {
-                                c.group
-                                    .as_deref()
-                                    .is_some_and(|g| mixer.top_level_ancestor(g) == uuid)
-                            })
-                            .map(|c| c.uuid.clone())
-                            .collect()
-                    };
-                    for layer in doomed {
-                        let mut mixer = state.mixer.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(i) = mixer.channels.iter().position(|c| c.uuid == layer) {
-                            let _ = mixer.remove_channel(i);
-                        }
-                        drop(mixer);
-                        state.layer_sources.remove(&layer);
-                        if let Ok(mut m) = engine.modulation.lock() {
-                            m.remove_assignments_with_prefix(&format!("ch_{layer}_"));
-                        }
-                    }
-                    // Groups that were nested in the deck have nothing left in
-                    // them; the recall brings its own.
-                    let mut mixer = state.mixer.lock().unwrap_or_else(|e| e.into_inner());
-                    let nested: Vec<String> = mixer
-                        .groups
-                        .iter()
-                        .filter(|g| g.uuid != uuid && mixer.top_level_ancestor(&g.uuid) == uuid)
-                        .map(|g| g.uuid.clone())
-                        .collect();
-                    mixer.groups.retain(|g| !nested.contains(&g.uuid));
+                    crate::deck_clear::clear_deck(state, engine, uuid, false);
                 }
 
                 {
