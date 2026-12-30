@@ -112,8 +112,15 @@ pub struct EffectsTab {
     previs_keys: std::collections::HashMap<std::path::PathBuf, String>,
     /// `library_generation` the memo above was built against.
     previs_keys_generation: u64,
-    /// Library filter box. Matches entry names, case-insensitively.
+    /// Library filter box. Matches entry names and tags, case-insensitively.
     search: String,
+    /// The tag chip picked under the search box, if any.
+    tag_filter: Option<String>,
+    /// What is being typed into a row menu's "New folder…" and "New tag…",
+    /// and a folder menu's "Rename…". One menu is open at a time.
+    new_folder: String,
+    new_tag: String,
+    folder_rename: String,
 }
 
 impl Default for EffectsTab {
@@ -127,6 +134,10 @@ impl Default for EffectsTab {
             previs_keys: std::collections::HashMap::new(),
             previs_keys_generation: 0,
             search: String::new(),
+            tag_filter: None,
+            new_folder: String::new(),
+            new_tag: String::new(),
+            folder_rename: String::new(),
         }
     }
 }

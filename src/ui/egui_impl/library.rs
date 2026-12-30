@@ -2,6 +2,7 @@
 //! your favourites, folders and tags.
 
 use super::*;
+use crate::library_meta::LibraryMeta;
 
 impl AnyEguiTab for EffectsTab {
     fn name(&self) -> &str {
@@ -59,11 +60,54 @@ impl AnyEguiTab for EffectsTab {
                 self.search.clear();
             }
         });
+        // Tag chips: picking one shows only what carries it.
+        let tags: Vec<String> = state
+            .library_meta
+            .all_tags()
+            .into_iter()
+            .map(String::from)
+            .collect();
+        if self.tag_filter.as_ref().is_some_and(|t| !tags.contains(t)) {
+            self.tag_filter = None;
+        }
+        if !tags.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for tag in tags {
+                    let on = self.tag_filter.as_ref() == Some(&tag);
+                    let hint = if on {
+                        "Show everything again"
+                    } else {
+                        "Show only what is tagged this"
+                    };
+                    if ui
+                        .selectable_label(on, format!("#{tag}"))
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        self.tag_filter = (!on).then_some(tag);
+                    }
+                }
+            });
+        }
         // A search shows every section whether or not it is collapsed —
         // hits hidden behind a folded heading read as "no results".
         let query = self.search.trim().to_lowercase();
-        let searching = !query.is_empty();
-        let hit = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
+        let searching = !query.is_empty() || self.tag_filter.is_some();
+        // ponytail: cloned each frame so rows can read it while `state` is
+        // borrowed; fine for hundreds of tags, keep a generation if it grows.
+        let meta = state.library_meta.clone();
+        let tag_filter = self.tag_filter.clone();
+        let hit = |name: &str, id: &str| {
+            tag_filter.as_ref().is_none_or(|t| meta.has_tag(id, t))
+                && (query.is_empty()
+                    || name.to_lowercase().contains(&query)
+                    || meta.tag_matches(id, &query))
+        };
+        // Folder and tag edits from the menus, saved once the list is drawn.
+        let edited: std::cell::RefCell<Option<LibraryMeta>> = Default::default();
+        let edit = |f: &dyn Fn(&mut LibraryMeta)| {
+            f(edited.borrow_mut().get_or_insert_with(|| meta.clone()))
+        };
         // Fill the panel, leaving room for the buttons below. The old fixed
         // 140px was sized for the pre-shell layout and now hides most of the
         // library while the panel beneath it sits empty.
@@ -169,10 +213,19 @@ impl AnyEguiTab for EffectsTab {
                     bands.insert(path.clone(), (band, ms, err));
                 }
 
+                // `place` tells apart the same entry in a folder and in its
+                // own section, which would otherwise share an id.
                 let mut row = |ui: &mut egui::Ui,
                                entry: &crate::sources::SourceEntry,
-                               is_effect: bool| {
-                    ui.horizontal(|ui| {
+                               is_effect: bool,
+                               place: &str| {
+                    // Senses clicks under its children, for the right-click
+                    // menu: the buttons on the row still take their own.
+                    let builder = egui::UiBuilder::new()
+                        .id_salt(("librow", place, &entry.id))
+                        .sense(egui::Sense::click())
+                        .layout(egui::Layout::left_to_right(egui::Align::Center));
+                    let response = ui.scope_builder(builder, |ui| {
                         // The star leads: the panel's right edge already
                         // carries the scroll bar and the resize grip, and a
                         // star tucked under either is unclickable.
@@ -319,7 +372,8 @@ impl AnyEguiTab for EffectsTab {
                                     } else {
                                         egui::RichText::new(text)
                                     };
-                                    let label = egui::Label::new(text).truncate();
+                                    // Not selectable, or it takes the right-click.
+                                    let label = egui::Label::new(text).truncate().selectable(false);
                                     match (is_effect, &entry.path) {
                                         (true, Some(path)) => {
                                             ui.dnd_drag_source(
@@ -342,6 +396,14 @@ impl AnyEguiTab for EffectsTab {
                             );
                         });
                     });
+                    item_menu(
+                        &response.response,
+                        &entry.id,
+                        &meta,
+                        &edit,
+                        &mut self.new_folder,
+                        &mut self.new_tag,
+                    );
                 };
 
                 // A shader is an effect if it declares an inputImage;
@@ -362,23 +424,22 @@ impl AnyEguiTab for EffectsTab {
                 // Returns whether the section's rows should be drawn. The
                 // open flag lives in egui memory keyed by the heading text,
                 // so it survives a relayout without a field to thread down.
-                let heading = |ui: &mut egui::Ui, text: &str, hint: &str| -> bool {
+                // Also hands back the heading's button, for a folder's menu.
+                let heading = |ui: &mut egui::Ui, text: &str, hint: &str| {
                     let id = ui.make_persistent_id(("libsec", text));
                     let mut open = ui.data_mut(|d| *d.get_temp_mut_or(id, true));
-                    ui.horizontal(|ui| {
+                    let button = ui.horizontal(|ui| {
                         let arrow = if open { "▼" } else { "▶" };
-                        if ui
-                            .add(
-                                egui::Button::new(super::group_label(
-                                    egui::RichText::new(format!("{arrow} {text}"))
-                                        .size(10.0)
-                                        .color(rustjay_gui::egui_theme::colors::ink_3()),
-                                ))
-                                .small()
-                                .frame(false),
-                            )
-                            .clicked()
-                        {
+                        let button = ui.add(
+                            egui::Button::new(super::group_label(
+                                egui::RichText::new(format!("{arrow} {text}"))
+                                    .size(10.0)
+                                    .color(rustjay_gui::egui_theme::colors::ink_3()),
+                            ))
+                            .small()
+                            .frame(false),
+                        );
+                        if button.clicked() {
                             open = !open;
                             ui.data_mut(|d| d.insert_temp(id, open));
                         }
@@ -390,8 +451,9 @@ impl AnyEguiTab for EffectsTab {
                             );
                             super::group_rule(ui);
                         });
+                        button
                     });
-                    open || searching
+                    (open || searching, button.inner)
                 };
 
                 // Favourites rise to the top of their own category. A
@@ -406,16 +468,53 @@ impl AnyEguiTab for EffectsTab {
                     v
                 }
 
+                // Your own folders first. What is in one can be anything
+                // the sections below list, found again by id.
+                let find = |id: &String| {
+                    let r = &state.registry;
+                    r.builtins
+                        .iter()
+                        .chain(&r.images)
+                        .chain(&r.videos)
+                        .chain(&r.streams)
+                        .chain(&r.shaders)
+                        .find(|e| &e.id == id)
+                };
+                for (name, ids) in &meta.folders {
+                    let entries: Vec<_> = ids
+                        .iter()
+                        .filter_map(find)
+                        .filter(|e| hit(&e.name, &e.id))
+                        .collect();
+                    if searching && entries.is_empty() {
+                        continue;
+                    }
+                    let (open, button) = heading(ui, name, &entries.len().to_string());
+                    folder_menu(&button, name, &edit, &mut self.folder_rename);
+                    if open && ids.is_empty() {
+                        ui.label(
+                            egui::RichText::new("Empty: right-click anything below to put it here")
+                                .size(10.0)
+                                .color(rustjay_gui::egui_theme::colors::ink_4()),
+                        );
+                    }
+                    for entry in entries.into_iter().filter(|_| open) {
+                        let fx = is_effect(entry);
+                        row(ui, entry, fx, name);
+                    }
+                    ui.add_space(4.0);
+                }
+
                 // Layers saved from the stack, offered before anything else
                 // — they are the user's own, and the most specific thing in
                 // the library.
                 #[cfg(feature = "mixer")]
                 if !state.saved_layers.is_empty() {
-                    let open = heading(ui, "LAYERS", "➕ new layer");
+                    let (open, _) = heading(ui, "LAYERS", "➕ new layer");
                     let mut saved: Vec<&crate::scene::SavedLayer> = state
                         .saved_layers
                         .iter()
-                        .filter(|s| open && hit(&s.name))
+                        .filter(|s| open && hit(&s.name, &s.name))
                         .collect();
                     saved.sort_by_key(|s| !favourites.contains(&s.name));
                     for saved in saved {
@@ -491,11 +590,11 @@ impl AnyEguiTab for EffectsTab {
                     if !state.saved_groups.iter().any(|g| g.is_deck() == decks_only) {
                         continue;
                     }
-                    let open = heading(ui, title, hint);
+                    let (open, _) = heading(ui, title, hint);
                     let mut groups: Vec<&crate::scene::SavedGroup> = state
                         .saved_groups
                         .iter()
-                        .filter(|g| g.is_deck() == decks_only && open && hit(&g.name))
+                        .filter(|g| g.is_deck() == decks_only && open && hit(&g.name, &g.name))
                         .collect();
                     groups.sort_by_key(|g| !favourites.contains(&g.name));
                     for g in groups {
@@ -568,11 +667,11 @@ impl AnyEguiTab for EffectsTab {
                 // user's own work rather than something discovered on disk.
                 #[cfg(feature = "mixer")]
                 if !state.saved_chains.is_empty() {
-                    let open = heading(ui, "CHAINS", "➕ replaces master");
+                    let (open, _) = heading(ui, "CHAINS", "➕ replaces master");
                     let mut chains: Vec<&crate::scene::SavedChain> = state
                         .saved_chains
                         .iter()
-                        .filter(|c| open && hit(&c.name))
+                        .filter(|c| open && hit(&c.name, &c.name))
                         .collect();
                     chains.sort_by_key(|c| !favourites.contains(&c.name));
                     for chain in chains {
@@ -633,7 +732,7 @@ impl AnyEguiTab for EffectsTab {
                 // Live inputs: cameras, plus NDI/Syphon/Spout. The generic
                 // entries come last in each kind so the discovered ones read
                 // first.
-                let open = heading(ui, "DEVICES", "➕ new layer");
+                let (open, _) = heading(ui, "DEVICES", "➕ new layer");
                 for entry in starred_first(
                     state
                         .registry
@@ -647,11 +746,11 @@ impl AnyEguiTab for EffectsTab {
                                 .iter()
                                 .filter(|e| is_device(e) && is_generic_device(e)),
                         )
-                        .filter(|e| open && hit(&e.name))
+                        .filter(|e| open && hit(&e.name, &e.id))
                         .collect(),
                     &favourites,
                 ) {
-                    row(ui, entry, false);
+                    row(ui, entry, false, "");
                 }
 
                 // Files and streams.
@@ -664,22 +763,22 @@ impl AnyEguiTab for EffectsTab {
                         .chain(state.registry.images.iter())
                         .chain(state.registry.videos.iter())
                         .chain(state.registry.streams.iter())
-                        .filter(|e| hit(&e.name))
+                        .filter(|e| hit(&e.name, &e.id))
                         .collect(),
                     &favourites,
                 );
                 if !media.is_empty() {
                     ui.add_space(4.0);
-                    if heading(ui, "MEDIA", "➕ new layer") {
+                    if heading(ui, "MEDIA", "➕ new layer").0 {
                         for entry in media {
-                            row(ui, entry, false);
+                            row(ui, entry, false, "");
                         }
                     }
                 }
 
                 // Shaders that generate rather than filter.
                 ui.add_space(4.0);
-                let open = heading(ui, "GENERATORS", "➕ new layer");
+                let (open, _) = heading(ui, "GENERATORS", "➕ new layer");
                 for entry in starred_first(
                     state
                         .registry
@@ -687,26 +786,26 @@ impl AnyEguiTab for EffectsTab {
                         .iter()
                         .filter(|e| !is_device(e) && !wants_a_file(e))
                         .chain(state.registry.shaders.iter().filter(|e| !is_effect(e)))
-                        .filter(|e| open && hit(&e.name))
+                        .filter(|e| open && hit(&e.name, &e.id))
                         .collect(),
                     &favourites,
                 ) {
-                    row(ui, entry, false);
+                    row(ui, entry, false, "");
                 }
 
                 // EFFECTS — filters, which need something to filter.
                 ui.add_space(4.0);
-                let open = heading(ui, "EFFECTS", "➕ to selected layer");
+                let (open, _) = heading(ui, "EFFECTS", "➕ to selected layer");
                 for entry in starred_first(
                     state
                         .registry
                         .shaders
                         .iter()
-                        .filter(|e| is_effect(e) && open && hit(&e.name))
+                        .filter(|e| is_effect(e) && open && hit(&e.name, &e.id))
                         .collect(),
                     &favourites,
                 ) {
-                    row(ui, entry, true);
+                    row(ui, entry, true, "");
                 }
 
                 let toggle_fav = toggle_fav.or(toggle_fav_saved);
@@ -772,6 +871,12 @@ impl AnyEguiTab for EffectsTab {
                     state.pending_effects.push(req);
                 }
             });
+        if let Some(meta) = edited.into_inner() {
+            if let Err(e) = meta.save(&state.workspace.library_meta_path()) {
+                log::warn!("[Library] could not save folders and tags: {e}");
+            }
+            state.library_meta = meta;
+        }
 
         // Arbitrary file — the registry only lists what it scanned, so
         // picking a file from anywhere still needs a native dialog.
@@ -935,5 +1040,195 @@ impl AnyEguiTab for EffectsTab {
             }
         });
         ui.separator();
+    }
+}
+
+/// Which edit to make to the library's folders and tags; see `edit` in the tab.
+type Edit<'a> = dyn Fn(&dyn Fn(&mut LibraryMeta)) + 'a;
+
+/// A row's right-click menu: a tick per folder and per tag, and a field for
+/// each to make a new one. Stays open while you tick and type.
+fn item_menu(
+    row: &egui::Response,
+    id: &str,
+    meta: &LibraryMeta,
+    edit: &Edit,
+    new_folder: &mut String,
+    new_tag: &mut String,
+) {
+    egui::Popup::context_menu(row)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            menu_heading(ui, "FOLDERS");
+            for (name, items) in &meta.folders {
+                let mut inside = items.iter().any(|i| i == id);
+                if ui.checkbox(&mut inside, name).changed() {
+                    edit(&|m| m.toggle_in_folder(name, id));
+                }
+            }
+            if let Some(name) = entry_field(ui, new_folder, "New folder…") {
+                edit(&|m| m.toggle_in_folder(&name, id));
+            }
+            ui.separator();
+            menu_heading(ui, "TAGS");
+            for tag in meta.all_tags() {
+                let mut on = meta.has_tag(id, tag);
+                if ui.checkbox(&mut on, format!("#{tag}")).changed() {
+                    edit(&|m| {
+                        if on {
+                            m.add_tag(id, tag)
+                        } else {
+                            m.remove_tag(id, tag)
+                        }
+                    });
+                }
+            }
+            if let Some(tag) = entry_field(ui, new_tag, "New tag…") {
+                edit(&|m| m.add_tag(id, &tag));
+            }
+        });
+}
+
+/// A folder heading's right-click menu: rename it, or delete it. Deleting
+/// a folder leaves what was in it in the library.
+fn folder_menu(heading: &egui::Response, name: &str, edit: &Edit, rename: &mut String) {
+    egui::Popup::context_menu(heading)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            if let Some(to) = entry_field(ui, rename, "Rename…") {
+                edit(&|m| {
+                    m.rename_folder(name, &to);
+                });
+                ui.close();
+            }
+            if ui
+                .button("Delete folder")
+                .on_hover_text("What is in it stays in the library")
+                .clicked()
+            {
+                edit(&|m| {
+                    m.folders.remove(name);
+                });
+                ui.close();
+            }
+        });
+}
+
+fn menu_heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .size(10.0)
+            .color(rustjay_gui::egui_theme::colors::ink_3()),
+    );
+}
+
+/// A one-line field that hands back what was typed when Enter is pressed.
+fn entry_field(ui: &mut egui::Ui, text: &mut String, hint: &str) -> Option<String> {
+    let field = ui.add(
+        egui::TextEdit::singleline(text)
+            .hint_text(hint)
+            .desired_width(140.0),
+    );
+    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    (entered && !text.trim().is_empty()).then(|| std::mem::take(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+
+    /// The row menu files and tags, and stays open while you do: a menu
+    /// that closed on the first tick would take a right-click per folder.
+    #[test]
+    fn a_row_menu_files_and_tags_without_closing() {
+        let mut meta = LibraryMeta::default();
+        meta.toggle_in_folder("Live", "riso");
+        let mut harness = egui_kittest::Harness::builder().build_ui_state(
+            |ui, (meta, folder, tag): &mut (LibraryMeta, String, String)| {
+                let row = ui.add(egui::Label::new("contour").sense(egui::Sense::click()));
+                let before = meta.clone();
+                let edited = std::cell::RefCell::new(None);
+                let edit = |f: &dyn Fn(&mut LibraryMeta)| {
+                    f(edited.borrow_mut().get_or_insert_with(|| before.clone()))
+                };
+                item_menu(&row, "contour", &before, &edit, folder, tag);
+                if let Some(m) = edited.into_inner() {
+                    *meta = m;
+                }
+            },
+            (meta, String::new(), String::new()),
+        );
+        harness.get_by_label("contour").click_secondary();
+        harness.run();
+        harness.get_by_label("Live").click();
+        harness.run();
+        assert_eq!(harness.state().0.folders["Live"], ["riso", "contour"]);
+
+        let fields: Vec<_> = harness.query_all_by_role(Role::TextInput).collect();
+        assert_eq!(fields.len(), 2, "the menu closed after the tick");
+        fields[1].focus();
+        harness.run();
+        harness
+            .get_all_by_role(Role::TextInput)
+            .nth(1)
+            .unwrap()
+            .type_text("Glitch");
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert!(harness.state().0.has_tag("contour", "glitch"));
+    }
+
+    /// A folder lists what is in it, beside its own section; a tag chip
+    /// hides whatever does not carry the tag.
+    #[test]
+    fn folders_list_their_items_and_a_tag_chip_filters() {
+        let dir = std::env::temp_dir().join(format!("kovvboj-libtags-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = KovvbojAppState::default();
+        for name in ["riso", "contour"] {
+            let path = dir.join(format!("{name}.fs"));
+            std::fs::write(
+                &path,
+                "/*{\"INPUTS\":[{\"NAME\":\"inputImage\",\"TYPE\":\"image\"}]}*/\nvoid main(){}\n",
+            )
+            .unwrap();
+            app.registry.shaders.push(crate::sources::SourceEntry {
+                id: name.into(),
+                name: name.into(),
+                kind: crate::sources::SourceKind::Isf,
+                path: Some(path),
+                device_index: 0,
+                text: None,
+            });
+        }
+        app.library_meta.toggle_in_folder("Live", "riso");
+        app.library_meta.add_tag("riso", "print");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(rustjay_gui::egui_theme::install_fonts)
+            .with_size([400.0, 800.0])
+            .build_ui_state(
+                |ui, (tab, app, engine): &mut (EffectsTab, KovvbojAppState, EngineState)| {
+                    tab.draw(ui, app, engine)
+                },
+                (EffectsTab::default(), app, EngineState::new()),
+            );
+        assert_eq!(
+            harness.query_all_by_label("riso").count(),
+            2,
+            "in Live and in EFFECTS"
+        );
+        assert_eq!(harness.query_all_by_label("contour").count(), 1);
+
+        harness.get_by_label("#print").click();
+        harness.run();
+        assert_eq!(harness.query_all_by_label("riso").count(), 2);
+        assert_eq!(
+            harness.query_all_by_label("contour").count(),
+            0,
+            "the chip let it through"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

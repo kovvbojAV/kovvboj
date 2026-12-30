@@ -175,6 +175,11 @@ impl Workspace {
         global
     }
 
+    /// Library folders and tags ([`crate::library_meta`]). Global, like favourites.
+    pub fn library_meta_path(&self) -> PathBuf {
+        self.global_root().join("library.json")
+    }
+
     /// Ids of library entries the user starred. A missing or unreadable file
     /// just means none.
     pub fn load_favourites(&self) -> std::collections::HashSet<String> {
