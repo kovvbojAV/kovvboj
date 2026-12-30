@@ -159,7 +159,8 @@ reasoning, which would bias the review:
   frame-timing claims ("after the next frame") against what the device gives; a
   lock or channel after a panic on the far side; callbacks that take a lock the
   caller holds; tests that pass while the claim is false (they never reach the
-  path); old saved files loading, and new ones loading on the last release.
+  path); old saved files loading. (Files a new build writes needn't open on an
+  older release.)
 - **Reports:** per finding, severity, `file:line`, the input or event sequence,
   the expected result and its authority, and the observed result. Also what it
   probed and found sound, so a clean report shows its coverage.
