@@ -421,6 +421,8 @@ mod egui_impl {
     #[cfg(feature = "projection")]
     use combos::transport_rows;
     use combos::{blend_combo, blend_combo_compact, loop_combo, set_discrete, trigger_combo};
+    mod fx_picker;
+    use fx_picker::spawn_effect_picker;
     #[cfg(feature = "spatial")]
     mod spatial;
     #[cfg(feature = "spatial")]
@@ -1493,38 +1495,6 @@ mod egui_impl {
         }
     }
 
-    /// Draw all exposed shader sliders for a deck: the source's own params (a
-    /// collapsing "Parameters" block) plus a block per FX slot. Source params are
-    /// those under `full_prefix` that aren't an FX param (`fx…`) or a deck control
-    /// key already shown by a dedicated widget.
-    /// Helper: spawn a native ISF-shader file picker on a background thread; the
-    /// chosen path is delivered into `pending` (polled next frame) and the UI is
-    /// repainted. Shared by every "Add FX" button (deck / channel / master).
-    fn spawn_effect_picker(
-        pending: &std::sync::Arc<std::sync::Mutex<Option<crate::PendingEffect>>>,
-        ctx: &egui::Context,
-        target: crate::EffectTarget,
-    ) {
-        let pending = pending.clone();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("ISF Shader", &["fs"])
-                .set_title("Pick an ISF shader (.fs)")
-                .pick_file()
-            {
-                if let Ok(mut guard) = pending.lock() {
-                    *guard = Some(crate::PendingEffect {
-                        path,
-                        target,
-                        index: None,
-                    });
-                }
-                ctx.request_repaint();
-            }
-        });
-    }
-
     /// Validate a stream URL and queue a layer for it.
     fn queue_stream_deck(
         state: &mut KovvbojAppState,
@@ -2121,6 +2091,8 @@ mod egui_impl {
         select_fx: Option<String>,
         remove_fx: Option<(String, String)>,
         drops: Vec<(String, usize, ChainDrag)>,
+        /// The tab's picker slot, for the strip's ➕ (see `spawn_effect_picker`).
+        picker: std::sync::Arc<std::sync::Mutex<Option<crate::PendingEffect>>>,
     }
 
     /// One group's row: its name, gates, mix, and the chain the composited
@@ -2307,7 +2279,7 @@ mod egui_impl {
                         group: uuid.clone(),
                     },
                     None,
-                    &std::sync::Arc::new(std::sync::Mutex::new(None)),
+                    &acts.picker,
                 );
                 if let Some(i) = out.toggle {
                     let on = mixer.groups[gi].chain[i].enabled;
@@ -2364,7 +2336,10 @@ mod egui_impl {
             let mut regroup: Option<(String, Option<String>)> = None;
             let mut regroup_group: Option<(String, Option<String>)> = None;
             let mut drops: Vec<ChainDrop> = Vec::new();
-            let mut group_acts = GroupActions::default();
+            let mut group_acts = GroupActions {
+                picker: self.pending_effect.clone(),
+                ..Default::default()
+            };
 
             {
                 // Reading the ids is what says previews are on screen; the
