@@ -436,9 +436,9 @@ mod egui_impl {
     use combos::transport_rows;
     use combos::{blend_combo, blend_combo_compact, loop_combo, set_discrete, trigger_combo};
     mod deck_clear;
-    mod fx_picker;
+    mod fx_strip;
     mod library;
-    use fx_picker::spawn_effect_picker;
+    use fx_strip::{AddFx, fx_strip};
     #[cfg(feature = "spatial")]
     mod spatial;
     #[cfg(feature = "spatial")]
@@ -1198,124 +1198,6 @@ mod egui_impl {
         egui::ScrollArea::horizontal().id_salt(salt)
     }
 
-    /// A drop gap between chips in a chain strip. While a drag is in flight
-    /// this is a `dnd_drop_zone` whose hover highlight (plus an amber insertion
-    /// line) marks the drop point; at rest it draws the plain link dash so the
-    /// idle strip is unchanged.
-    fn strip_gap(ui: &mut egui::Ui) -> Option<std::sync::Arc<ChainDrag>> {
-        use rustjay_gui::egui_theme::colors::*;
-        if !egui::DragAndDrop::has_any_payload(ui.ctx()) {
-            strip_link(ui);
-            return None;
-        }
-        let (inner, payload) = ui.dnd_drop_zone::<ChainDrag, _>(egui::Frame::NONE, |ui| {
-            ui.allocate_exact_size(egui::vec2(24.0, 26.0), egui::Sense::hover());
-        });
-        // Every gap advertises itself as soon as something is lifted — waiting
-        // for hover means you have to guess where the targets are. The hovered
-        // one is then the bright, wider one.
-        let rect = inner.response.rect;
-        let hovered = inner.response.dnd_hover_payload::<ChainDrag>().is_some();
-        let painter = ui.painter();
-        if hovered {
-            painter.rect_filled(rect, 0.0, amber().gamma_multiply(0.25));
-            painter.vline(
-                rect.center().x,
-                rect.y_range(),
-                egui::Stroke::new(3.0, amber()),
-            );
-        } else {
-            painter.vline(
-                rect.center().x,
-                rect.y_range().shrink(4.0),
-                egui::Stroke::new(1.0, amber().gamma_multiply(0.45)),
-            );
-        }
-        payload
-    }
-
-    /// What one chain strip wants the caller to do, applied once borrows allow.
-    #[derive(Default)]
-    struct StripOutcome {
-        toggle: Option<usize>,
-        remove: Option<usize>,
-        /// UUID of the FX chip clicked for selection.
-        select: Option<String>,
-        /// `(gap index, payload)` drops landed on the strip.
-        drops: Vec<(usize, ChainDrag)>,
-    }
-
-    /// Draw one FX chain strip: drop gaps between draggable chips, a remove ✖
-    /// per chip, and a trailing "+" that opens the ISF picker. Shared by deck,
-    /// channel and master chains. Source chips are deliberately NOT draggable —
-    /// they own decoders/cameras/receivers and stay put.
-    fn fx_strip(
-        ui: &mut egui::Ui,
-        chain: &[rustjay_mixer::EffectSlot],
-        chain_ref: &crate::ChainRef,
-        selected_fx: Option<&str>,
-        picker: &std::sync::Arc<std::sync::Mutex<Option<crate::PendingEffect>>>,
-    ) -> StripOutcome {
-        let mut out = StripOutcome::default();
-        if let Some(p) = strip_gap(ui) {
-            out.drops.push((0, (*p).clone()));
-        }
-        for (i, slot) in chain.iter().enumerate() {
-            let payload = ChainDrag::Fx {
-                chain: chain_ref.clone(),
-                slot: slot.uuid.clone(),
-            };
-            let id = ui.scope_id().with(("fxchip", &slot.uuid));
-            let selected = selected_fx == Some(slot.uuid.as_str());
-            let label = slot.effect.label();
-            let dragging = ui.ctx().is_being_dragged(id);
-
-            let (resp, toggled) = if dragging {
-                // Carry the payload for as long as the drag lives, and draw the
-                // chip into a tooltip-order layer translated to the cursor so it
-                // visibly follows the pointer. Mirrors what `dnd_drag_source`
-                // does internally; we do it by hand because that helper's own
-                // drag sense would eat the click we need for selection.
-                egui::DragAndDrop::set_payload(ui.ctx(), payload);
-                let layer = egui::LayerId::new(egui::Order::Tooltip, id);
-                let ir = ui.scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
-                    chip(ui, id, label, None, selected, Some(slot.enabled))
-                });
-                if let Some(pos) = ui.ctx().pointer_interact_pos() {
-                    let delta = pos - ir.response.rect.center();
-                    ui.ctx().transform_layer_shapes(
-                        layer,
-                        egui::emath::TSTransform::from_translation(delta),
-                    );
-                }
-                ir.inner
-            } else {
-                chip(ui, id, label, None, selected, Some(slot.enabled))
-            };
-
-            if toggled {
-                out.toggle = Some(i);
-            } else if resp.clicked() {
-                out.select = Some(slot.uuid.clone());
-            }
-            if resp.dragged() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            } else if resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-            }
-            if icon_button(ui, Icon::X, "Remove effect").clicked() {
-                out.remove = Some(i);
-            }
-            if let Some(p) = strip_gap(ui) {
-                out.drops.push((i + 1, (*p).clone()));
-            }
-        }
-        if icon_button(ui, Icon::Plus, "Add FX…").clicked() {
-            spawn_effect_picker(picker, ui.ctx(), chain_ref.effect_target());
-        }
-        out
-    }
-
     /// Record a pre-edit graph snapshot on the undo stack.
     ///
     /// Mirrors `KovvbojAppState::push_undo`, but takes the stacks as separate
@@ -1636,7 +1518,12 @@ mod egui_impl {
                             &mixer.master,
                             &crate::ChainRef::Master,
                             selected_fx,
-                            &self.pending_effect,
+                            &AddFx {
+                                slot: &self.pending_effect,
+                                shaders: &state.registry.shaders,
+                                meta: &state.library_meta,
+                                favourites: &state.favourites,
+                            },
                         )
                     })
                     .inner
@@ -2109,8 +1996,6 @@ mod egui_impl {
         drops: Vec<(String, usize, ChainDrag)>,
         /// The deck's Clear button.
         clear: bool,
-        /// The tab's picker slot, for the strip's ➕ (see `spawn_effect_picker`).
-        picker: std::sync::Arc<std::sync::Mutex<Option<crate::PendingEffect>>>,
     }
 
     /// One group's row: its name, gates, mix, and the chain the composited
@@ -2122,6 +2007,7 @@ mod egui_impl {
         engine: &mut EngineState,
         selected: bool,
         acts: &mut GroupActions,
+        add: &AddFx,
     ) {
         let uuid = mixer.groups[gi].uuid.clone();
         ui.horizontal(|ui| {
@@ -2184,7 +2070,7 @@ mod egui_impl {
                 });
             });
         });
-        group_strip(ui, mixer, gi, acts);
+        group_strip(ui, mixer, gi, acts, add);
     }
 
     /// A group's opacity, M and S, laid right-to-left; shared by a group's
@@ -2261,6 +2147,7 @@ mod egui_impl {
         gi: usize,
         engine: &mut EngineState,
         acts: &mut GroupActions,
+        add: &AddFx,
     ) {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2278,7 +2165,7 @@ mod egui_impl {
                 });
             });
         });
-        group_strip(ui, mixer, gi, acts);
+        group_strip(ui, mixer, gi, acts, add);
     }
 
     /// A group's chain strip: what every member passes through together.
@@ -2287,6 +2174,7 @@ mod egui_impl {
         mixer: &mut rustjay_mixer::Mixer,
         gi: usize,
         acts: &mut GroupActions,
+        add: &AddFx,
     ) {
         let uuid = mixer.groups[gi].uuid.clone();
         strip_scroll(ui, ("groupstrip", &uuid)).show(ui, |ui| {
@@ -2298,7 +2186,7 @@ mod egui_impl {
                         group: uuid.clone(),
                     },
                     None,
-                    &acts.picker,
+                    add,
                 );
                 if let Some(i) = out.toggle {
                     let on = mixer.groups[gi].chain[i].enabled;
@@ -2355,9 +2243,12 @@ mod egui_impl {
             let mut regroup: Option<(String, Option<String>)> = None;
             let mut regroup_group: Option<(String, Option<String>)> = None;
             let mut drops: Vec<ChainDrop> = Vec::new();
-            let mut group_acts = GroupActions {
-                picker: self.pending_effect.clone(),
-                ..Default::default()
+            let mut group_acts = GroupActions::default();
+            let add = AddFx {
+                slot: &self.pending_effect,
+                shaders: &state.registry.shaders,
+                meta: &state.library_meta,
+                favourites: &state.favourites,
             };
 
             {
@@ -2401,7 +2292,7 @@ mod egui_impl {
                     && mixer.decks.is_some()
                     && let Some(gi) = mixer.groups.iter().position(|g| g.uuid == deck_uuid(d))
                 {
-                    deck_header(ui, &mut mixer, gi, engine, &mut group_acts);
+                    deck_header(ui, &mut mixer, gi, engine, &mut group_acts, &add);
                     ui.separator();
                 }
 
@@ -2443,7 +2334,7 @@ mod egui_impl {
                                 &selection,
                                 crate::Selection::Group { group } if *group == gid
                             );
-                            group_header(ui, &mut mixer, gi, engine, sel, &mut group_acts);
+                            group_header(ui, &mut mixer, gi, engine, sel, &mut group_acts, &add);
                         }
                         hide_member = mixer.groups[gi].collapsed;
                     }
@@ -2847,7 +2738,7 @@ mod egui_impl {
                                                 &mixer.channels[idx].chain,
                                                 &chain_ref,
                                                 selected_fx,
-                                                &self.pending_effect,
+                                                &add,
                                             );
                                             if let Some(i) = out.toggle {
                                                 let on = mixer.channels[idx].chain[i].enabled;
@@ -7688,7 +7579,13 @@ mod egui_impl {
                     column.set_width(COLUMN);
                     ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
                         let mut acts = GroupActions::default();
-                        group_header(ui, &mut mixer, gi, &mut engine, false, &mut acts);
+                        let add = AddFx {
+                            slot: &Default::default(),
+                            shaders: &[],
+                            meta: &Default::default(),
+                            favourites: &Default::default(),
+                        };
+                        group_header(ui, &mut mixer, gi, &mut engine, false, &mut acts, &add);
                         *out.lock().unwrap() = (column, ui.min_rect());
                     });
                 });
