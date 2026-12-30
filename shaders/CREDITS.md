@@ -18,7 +18,7 @@ MIT; see [`LICENSES/varda-MIT.txt`](../LICENSES/varda-MIT.txt).
 
 </details>
 
-## Everything else (43 shaders)
+## Everything else (44 shaders)
 
 Shadertoy shaders are CC BY-NC-SA 3.0 unless their author says otherwise;
 glslsandbox entries state no licence. "—" = unknown; fill in when you find it.
@@ -51,6 +51,7 @@ glslsandbox entries state no licence. "—" = unknown; fill in when you find it.
 | `Riso.fs` | KOVVBOJ (original; look inspired by Ladybug's Riso) | — | MIT OR Apache-2.0 (this repo) |
 | `Text Extrude.fs` | KOVVBOJ | — | MIT OR Apache-2.0 (this repo) |
 | `Tone geometry.fs` | KOVVBOJ (original; look inspired by Ladybug's Tone Geometry) | — | MIT OR Apache-2.0 (this repo) |
+| `Trace motion.fs` | KOVVBOJ (original; look inspired by Ladybug's Trace Motion) | — | MIT OR Apache-2.0 (this repo) |
 | `VHS Glitch.fs` | David Lublin, original by Staffan Widegarn Åhlvik | — | not stated |
 | `[SH2014]_Cellular_Xs2GDd.fs` | — | [Shadertoy Xs2GDd](https://www.shadertoy.com/view/Xs2GDd) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `[TWITCH]_Shader101-2D_3tXSz7.fs` | — | [Shadertoy 3tXSz7](https://www.shadertoy.com/view/3tXSz7) | CC BY-NC-SA 3.0 (Shadertoy default) |

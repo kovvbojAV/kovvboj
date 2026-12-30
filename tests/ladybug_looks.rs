@@ -95,3 +95,26 @@ fn the_blur_shaders_compile_with_quality_sized_passes() {
         }
     }
 }
+
+/// Trace motion's memory: last frame's luma and trail live in persistent
+/// buffers, and the draw reads this frame's `motion` temporary rather than
+/// the persistent copy, which would be a frame late.
+#[test]
+fn trace_motion_keeps_its_memory_in_persistent_passes() {
+    let isf = compile("Trace motion.fs");
+    assert_eq!(long_labels(&isf, "quality"), QUALITY);
+    let passes: Vec<(Option<&str>, bool)> = isf
+        .passes
+        .iter()
+        .map(|p| (p.target.as_deref(), p.persistent))
+        .collect();
+    assert_eq!(
+        passes,
+        [
+            (Some("motion"), false),
+            (Some("trailBuf"), true),
+            (Some("prevLuma"), true),
+            (None, false),
+        ]
+    );
+}
