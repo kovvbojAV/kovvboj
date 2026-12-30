@@ -36,7 +36,7 @@ impl KovvbojShell {
         // Escape leaves focus, but not while the About box (drawn after this)
         // is up, nor while a field was being edited: there it drops the edit.
         let was_editing = editing_last_frame(ui.ctx());
-        if self.focus && self.about_opened_at.is_none() && !was_editing && escape(ui.ctx()) {
+        if self.focus && self.about_opened_at.is_none() && escape_for_focus(ui.ctx(), was_editing) {
             self.focus = false;
         }
     }
@@ -52,6 +52,13 @@ pub(super) fn editing_last_frame(ctx: &egui::Context) -> bool {
     let now = ctx.egui_wants_keyboard_input();
     ctx.data_mut(|d| d.insert_temp(id, now));
     was
+}
+
+/// Take this frame's Escape to leave focus with, unless a field was being
+/// edited (`was_editing`) or a dialog is up: theirs comes first, to drop the
+/// edit or close the dialog.
+fn escape_for_focus(ctx: &egui::Context, was_editing: bool) -> bool {
+    !was_editing && ctx.memory(|m| m.top_modal_layer().is_none()) && escape(ctx)
 }
 
 /// Take a plain Escape, if one was pressed this frame.
@@ -72,7 +79,7 @@ mod tests {
         let mut harness = egui_kittest::Harness::builder().build_ui_state(
             |ui, (focus, fps): &mut (bool, f32)| {
                 let was_editing = editing_last_frame(ui.ctx());
-                if *focus && !was_editing && escape(ui.ctx()) {
+                if *focus && escape_for_focus(ui.ctx(), was_editing) {
                     *focus = false;
                 }
                 let label = ui.label("fps");
@@ -90,6 +97,37 @@ mod tests {
         harness.run();
         assert_eq!(harness.state().1, 44.0, "Escape committed the edit");
         assert!(harness.state().0, "the edit's Escape also left focus mode");
+    }
+
+    /// Escape with a dialog up closes the dialog and keeps focus mode: the
+    /// shell took it first, so the dialog stayed (the review of the deck's
+    /// Clear dialog).
+    #[test]
+    fn escape_closes_a_dialog_before_it_leaves_focus() {
+        let mut harness = egui_kittest::Harness::builder().build_ui_state(
+            |ui, (focus, open): &mut (bool, bool)| {
+                let was_editing = editing_last_frame(ui.ctx());
+                if *focus && escape_for_focus(ui.ctx(), was_editing) {
+                    *focus = false;
+                }
+                if *open
+                    && egui::Modal::new(egui::Id::unique("dialog"))
+                        .show(ui.ctx(), |ui| ui.label("dialog"))
+                        .should_close()
+                {
+                    *open = false;
+                }
+            },
+            (true, true),
+        );
+        harness.run();
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(!harness.state().1, "the dialog stayed up");
+        assert!(
+            harness.state().0,
+            "the dialog's Escape also left focus mode"
+        );
     }
 
     fn field_type(harness: &mut egui_kittest::Harness<'_, (bool, f32)>, text: &str) {

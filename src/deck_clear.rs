@@ -37,6 +37,7 @@ pub(crate) fn clear_deck(state: &mut KovvbojAppState, engine: &EngineState, deck
         .map(|g| g.uuid.clone())
         .collect();
     mixer.groups.retain(|g| !nested.contains(&g.uuid));
+    purged.extend(nested.iter().map(|g| format!("grp_{g}_")));
     for c in mixer.channels.iter_mut() {
         if c.group.as_ref().is_some_and(|g| nested.contains(g)) {
             c.group = Some(deck.to_string());
@@ -124,6 +125,29 @@ mod tests {
         );
         drop(m);
         assert_eq!(deck_fx(&app), 1, "the deck FX go without being asked to");
+    }
+
+    /// What modulated a cleared layer or a group nested in the deck goes;
+    /// what modulated the other deck stays.
+    #[test]
+    fn clearing_a_deck_takes_its_modulation_and_no_one_elses() {
+        let mut app = set();
+        let engine = EngineState::new();
+        {
+            let mut m = engine.modulation.lock().unwrap();
+            let lfo = m.add_source(rustjay_core::ModulationSource::sine_lfo(1.0));
+            for param in ["ch_b2_opacity", "grp_g_opacity", "ch_a_opacity"] {
+                m.assign(param, &lfo, 1.0, None);
+            }
+        }
+        clear_deck(&mut app, &engine, DECK_B, false);
+        let m = engine.modulation.lock().unwrap();
+        let left: Vec<&String> = m
+            .assignments_iter()
+            .map(|(p, _)| p)
+            .filter(|p| p.starts_with("ch_") || p.starts_with("grp_"))
+            .collect();
+        assert_eq!(left, ["ch_a_opacity"]);
     }
 
     #[test]

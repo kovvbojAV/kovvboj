@@ -22,7 +22,7 @@ pub(super) fn confirm(
     let modal = egui::Modal::new(egui::Id::unique(("clear_deck", deck))).show(ctx, |ui| {
         ui.heading(format!("Clear deck {}?", ["A", "B"][deck]));
         ui.label(format!(
-            "Removes its {layers} layer{}. {} brings them back.",
+            "Removes its {layers} layer{}. {} brings them back, but not their modulation.",
             if layers == 1 { "" } else { "s" },
             ctx.format_shortcut(&undo)
         ));
