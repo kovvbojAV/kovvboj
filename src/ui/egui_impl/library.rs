@@ -422,17 +422,9 @@ impl AnyEguiTab for EffectsTab {
 
                 // A shader is an effect if it declares an inputImage;
                 // otherwise it generates and can stand as a layer source.
-                let mut is_effect = |entry: &crate::sources::SourceEntry| -> bool {
-                    entry
-                        .path
-                        .as_ref()
-                        .map(|p| {
-                            *self
-                                .isf_filters
-                                .entry(p.clone())
-                                .or_insert_with(|| isf_is_filter(p))
-                        })
-                        .unwrap_or(false)
+                let ctx = ui.ctx().clone();
+                let is_effect = |entry: &crate::sources::SourceEntry| -> bool {
+                    entry.path.as_deref().is_some_and(|p| is_filter(&ctx, p))
                 };
 
                 // Returns whether the section's rows should be drawn. The
