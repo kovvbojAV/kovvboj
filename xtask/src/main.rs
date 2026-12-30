@@ -77,6 +77,8 @@ fn gate_list() -> Vec<(&'static str, Vec<&'static str>)> {
                 "--bins",
                 "--test",
                 "film_look",
+                "--test",
+                "ladybug_looks",
             ],
         ),
         ("test (xtask)", vec!["test", "--locked", "-p", "xtask"]),

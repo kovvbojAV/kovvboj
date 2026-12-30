@@ -18,7 +18,7 @@ MIT; see [`LICENSES/varda-MIT.txt`](../LICENSES/varda-MIT.txt).
 
 </details>
 
-## Everything else (34 shaders)
+## Everything else (38 shaders)
 
 Shadertoy shaders are CC BY-NC-SA 3.0 unless their author says otherwise;
 glslsandbox entries state no licence. "—" = unknown; fill in when you find it.
@@ -30,9 +30,11 @@ glslsandbox entries state no licence. "—" = unknown; fill in when you find it.
 | `28_TurbulentShapes.fs` | Joseph Fiola, based on work by Patricio Gonzalez and @kyndinfo | — | not stated |
 | `36_Hypnocone.fs` | — | [Shadertoy MsjSWw](https://www.shadertoy.com/view/MsjSWw) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `AuroraWaves.fs` | GhostArcade | — | not stated |
+| `Block outline.fs` | KOVVBOJ (original; look inspired by Ladybug's Outline) | — | MIT OR Apache-2.0 (this repo) |
 | `Bumped_Sinusoidal_Warp_4l2XWK.fs` | — | [Shadertoy 4l2XWK](https://www.shadertoy.com/view/4l2XWK) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `ColorCycle.fs` | GhostArcade | — | not stated |
 | `ConcentricRings.fs` | GhostArcade | — | not stated |
+| `Crosshatch.fs` | KOVVBOJ (original; look inspired by Ladybug's Crosshatch) | — | MIT OR Apache-2.0 (this repo) |
 | `Drunken_Holodeck_XlKSzw.fs` | — | [Shadertoy XlKSzw](https://www.shadertoy.com/view/XlKSzw) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `Film look.fs` | KOVVBOJ (rewrite; control names from an AI-generated original) | — | MIT OR Apache-2.0 (this repo) |
 | `Geometry Engine.fs` | — | [Shadertoy Xd2XWR](https://www.shadertoy.com/view/Xd2XWR) | CC BY-NC-SA 3.0 (stated) |
@@ -41,7 +43,9 @@ glslsandbox entries state no licence. "—" = unknown; fill in when you find it.
 | `LSD_Triangle_4tdBRX.fs` | — | [Shadertoy 4tdBRX](https://www.shadertoy.com/view/4tdBRX) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `Liquid_Crystal_Glitch_4ljczt.fs` | MacroMachines; ported for KOVVBOJ | [Shadertoy 4ljczt](https://www.shadertoy.com/view/4ljczt) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `Oil_stain_ll2GRt.fs` | — | [Shadertoy ll2GRt](https://www.shadertoy.com/view/ll2GRt) | CC BY-NC-SA 3.0 (Shadertoy default) |
+| `Riso.fs` | KOVVBOJ (original; look inspired by Ladybug's Riso) | — | MIT OR Apache-2.0 (this repo) |
 | `Text Extrude.fs` | KOVVBOJ | — | MIT OR Apache-2.0 (this repo) |
+| `Tone geometry.fs` | KOVVBOJ (original; look inspired by Ladybug's Tone Geometry) | — | MIT OR Apache-2.0 (this repo) |
 | `VHS Glitch.fs` | David Lublin, original by Staffan Widegarn Åhlvik | — | not stated |
 | `[SH2014]_Cellular_Xs2GDd.fs` | — | [Shadertoy Xs2GDd](https://www.shadertoy.com/view/Xs2GDd) | CC BY-NC-SA 3.0 (Shadertoy default) |
 | `[TWITCH]_Shader101-2D_3tXSz7.fs` | — | [Shadertoy 3tXSz7](https://www.shadertoy.com/view/3tXSz7) | CC BY-NC-SA 3.0 (Shadertoy default) |
