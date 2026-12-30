@@ -191,7 +191,7 @@ const BUDGET: usize = 1500;
 /// may not grow past its row; once it is at or under the budget (or gone), its
 /// row must be removed. Split by concern, never raise a row.
 const OVER_BUDGET: &[(&str, usize)] = &[
-    ("src/ui/mod.rs", 7603),
+    ("src/ui/mod.rs", 7598),
     ("src/lib.rs", 5800),
     ("src/stage/mod.rs", 2020),
     ("src/shell.rs", 1937),

@@ -181,6 +181,8 @@ fn add_fx_popup(plus: &egui::Response, add: &AddFx, target: crate::EffectTarget)
                     picked = e.path.clone();
                 }
             };
+            // ponytail: lays out every effect each frame it is open, about
+            // 4 ms at 1200 in a dev build; `show_rows` if libraries grow past that.
             egui::ScrollArea::vertical()
                 .max_height(360.0)
                 .show(ui, |ui| {
@@ -204,11 +206,10 @@ fn add_fx_popup(plus: &egui::Response, add: &AddFx, target: crate::EffectTarget)
             ui.separator();
             if ui
                 .button("Browse files…")
-                .on_hover_text("A shader from anywhere: it is copied into the library too")
+                .on_hover_text("A shader from anywhere on disk, used where it is")
                 .clicked()
             {
-                let known = add.shaders.iter().filter_map(|e| e.path.clone()).collect();
-                spawn_effect_picker(add.slot, ui.ctx(), target.clone(), known);
+                spawn_effect_picker(add.slot, ui.ctx(), target.clone());
                 ui.close();
             }
             if let Some(path) = picked
@@ -234,49 +235,40 @@ fn popup_heading(ui: &mut egui::Ui, text: &str) {
 }
 
 /// Whether a shader filters (declares an `inputImage`), remembered in egui's
-/// memory: the popup would otherwise parse every header in the library on
-/// every frame it is open.
+/// memory, where the library tab and every chain's ➕ share it: each header is
+/// parsed once, not once per frame per list. Read in place, since a copy of
+/// the map per lookup made a long list quadratic.
 ///
 /// ponytail: never forgets, so a shader edited to gain or lose its input
-/// keeps the role it had at first sight, as the library tab's own cache
-/// does. Key on the file's mtime if that bites.
-fn is_filter(ctx: &egui::Context, path: &std::path::Path) -> bool {
+/// keeps the role it had at first sight. Key on the file's mtime if that
+/// bites.
+pub(super) fn is_filter(ctx: &egui::Context, path: &std::path::Path) -> bool {
     type Cache = std::collections::HashMap<std::path::PathBuf, bool>;
     let id = egui::Id::unique("kovvboj_isf_filters");
-    if let Some(known) = ctx.data(|d| d.get_temp::<Cache>(id)?.get(path).copied()) {
-        return known;
-    }
-    let filter = isf_is_filter(path);
     ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Cache>(id)
-            .insert(path.to_path_buf(), filter)
-    });
-    filter
+        let cache = d.get_temp_mut_or_default::<Cache>(id);
+        if let Some(&known) = cache.get(path) {
+            return known;
+        }
+        let filter = isf_is_filter(path);
+        cache.insert(path.to_path_buf(), filter);
+        filter
+    })
 }
 
-/// Ask for an ISF shader on a background thread. One that isn't in the
-/// library (`known`) yet is copied in, as the library's own file picker does,
-/// so it is in the list from then on. The pick lands in `pending`; see
-/// [`AddFx`].
+/// Ask for an ISF shader on a background thread. The chain uses it where it
+/// is: copying it into the library's shaders folder would put it inside the
+/// app bundle once packaged, where an update deletes it. The pick lands in
+/// `pending`; see [`AddFx`].
 pub(super) fn spawn_effect_picker(
     pending: &std::sync::Arc<std::sync::Mutex<Option<crate::PendingEffect>>>,
     ctx: &egui::Context,
     target: crate::EffectTarget,
-    known: std::collections::HashSet<std::path::PathBuf>,
 ) {
     let pending = pending.clone();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        if let Some(mut path) = pick_shader() {
-            if !known.contains(&path) {
-                match crate::sources::registry::install_shader(&path, &crate::shaders_dir()) {
-                    Ok(installed) => path = installed,
-                    Err(e) => log::warn!(
-                        "[Library] could not install {}: {e}; using it where it is",
-                        path.display()
-                    ),
-                }
-            }
+        if let Some(path) = pick_shader() {
             if let Ok(mut guard) = pending.lock() {
                 *guard = Some(crate::PendingEffect {
                     path,

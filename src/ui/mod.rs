@@ -103,12 +103,8 @@ pub struct EffectsTab {
     stream_name: String,
     /// Async result from the native file picker (effect shaders).
     pending_effect: std::sync::Arc<std::sync::Mutex<Option<crate::PendingEffect>>>,
-    /// ISF path → is-a-filter cache (header declares an `inputImage` input).
-    /// Lazily parsed once per file; the shader watcher re-scans on change.
-    isf_filters: std::collections::HashMap<std::path::PathBuf, bool>,
-    /// Async result from the native folder picker (library folders).
     /// Path to content-hash memo, so a library row does not re-read and
-    /// re-hash its shader every frame. Same lifetime as `isf_filters`.
+    /// re-hash its shader every frame.
     previs_keys: std::collections::HashMap<std::path::PathBuf, String>,
     /// `library_generation` the memo above was built against.
     previs_keys_generation: u64,
@@ -130,7 +126,6 @@ impl Default for EffectsTab {
             stream_url: String::new(),
             stream_name: String::new(),
             pending_effect: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            isf_filters: std::collections::HashMap::new(),
             previs_keys: std::collections::HashMap::new(),
             previs_keys_generation: 0,
             search: String::new(),
@@ -438,7 +433,7 @@ mod egui_impl {
     mod deck_clear;
     mod fx_strip;
     mod library;
-    use fx_strip::{AddFx, fx_strip};
+    use fx_strip::{AddFx, fx_strip, is_filter};
     #[cfg(feature = "spatial")]
     mod spatial;
     #[cfg(feature = "spatial")]
