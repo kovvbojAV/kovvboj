@@ -598,9 +598,6 @@ impl AnyEguiShell for KovvbojShell {
             .rect_filled(central, 0.0, ui.style().visuals.panel_fill);
         ui.scope_builder(egui::UiBuilder::new().max_rect(central), |ui| {
             egui::Frame::central_panel(ui.style()).show(ui, |ui| {
-                self.mode_switcher(ui);
-                ui.separator();
-
                 match self.mode {
                     Mode::Mix => {
                         // MASTER is pinned to the bottom so the crossfader stays
@@ -1110,6 +1107,7 @@ impl KovvbojShell {
                             ui.close();
                         }
                     });
+                    self.mode_switcher(ui);
 
                     // Scan progress sits with the other long-job readouts, so
                     // there is one place to look for "the app is working".

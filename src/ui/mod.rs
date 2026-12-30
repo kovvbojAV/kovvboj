@@ -69,6 +69,8 @@ pub struct DeckTab {
     /// `None` shows the whole stack, which is what happens before the decks
     /// exist and whenever a set is not using them.
     pub deck: Option<usize>,
+    /// The Clear dialog, while it is up: whether the deck FX go too.
+    clear_confirm: Option<bool>,
 }
 
 impl Default for DeckTab {
@@ -76,6 +78,7 @@ impl Default for DeckTab {
         Self {
             pending_effect: std::sync::Arc::new(std::sync::Mutex::new(None)),
             deck: None,
+            clear_confirm: None,
         }
     }
 }
@@ -421,6 +424,7 @@ mod egui_impl {
     #[cfg(feature = "projection")]
     use combos::transport_rows;
     use combos::{blend_combo, blend_combo_compact, loop_combo, set_discrete, trigger_combo};
+    mod deck_clear;
     mod fx_picker;
     use fx_picker::spawn_effect_picker;
     #[cfg(feature = "spatial")]
@@ -2091,6 +2095,8 @@ mod egui_impl {
         select_fx: Option<String>,
         remove_fx: Option<(String, String)>,
         drops: Vec<(String, usize, ChainDrag)>,
+        /// The deck's Clear button.
+        clear: bool,
         /// The tab's picker slot, for the strip's ➕ (see `spawn_effect_picker`).
         picker: std::sync::Arc<std::sync::Mutex<Option<crate::PendingEffect>>>,
     }
@@ -2246,6 +2252,7 @@ mod egui_impl {
     ) {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                acts.clear = icon_button(ui, Icon::Trash, "Clear the deck…").clicked();
                 group_mix_controls(ui, mixer, gi, engine);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.label(
@@ -2985,6 +2992,15 @@ mod egui_impl {
                         chain: crate::ChainRef::Group { group: gid },
                         slot,
                     });
+                }
+                if group_acts.clear {
+                    self.clear_confirm = Some(false);
+                }
+                if let Some(d) = self.deck
+                    && let Some(fx) =
+                        deck_clear::confirm(ui.ctx(), &mixer, d, &mut self.clear_confirm)
+                {
+                    state.pending_deck_clear = Some((d, fx));
                 }
 
                 // Grouping, before the restack invalidates indices.
