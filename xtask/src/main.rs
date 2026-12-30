@@ -191,7 +191,7 @@ const BUDGET: usize = 1500;
 /// may not grow past its row; once it is at or under the budget (or gone), its
 /// row must be removed. Split by concern, never raise a row.
 const OVER_BUDGET: &[(&str, usize)] = &[
-    ("src/ui/mod.rs", 8666),
+    ("src/ui/mod.rs", 7706),
     ("src/lib.rs", 5800),
     ("src/stage/mod.rs", 2020),
     ("src/shell.rs", 1937),
@@ -238,10 +238,11 @@ const UI_LITERALS: &[(&str, usize, usize)] = &[
     ("src/lib.rs", 0, 1),
     ("src/shell.rs", 2, 0),
     ("src/splash.rs", 2, 0),
+    ("src/ui/egui_impl/library.rs", 1, 2),
     ("src/ui/egui_impl/spatial.rs", 2, 0),
     ("src/ui/laser_tab.rs", 9, 0),
     ("src/ui/ledmap_tab.rs", 1, 0),
-    ("src/ui/mod.rs", 50, 21),
+    ("src/ui/mod.rs", 49, 19),
 ];
 
 /// Text that stands in for an icon: the glyph alone, or leading a label.

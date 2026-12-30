@@ -239,6 +239,7 @@ mod app_commands;
 pub mod control;
 #[cfg(feature = "projection")]
 mod dmx;
+pub mod library_meta;
 #[cfg(feature = "projection")]
 mod lighting_out;
 #[cfg(feature = "mcp")]
@@ -575,6 +576,9 @@ pub struct KovvbojAppState {
     /// category. Persisted to `.kovvboj/favourites.json` as they are toggled.
     #[serde(skip)]
     pub favourites: std::collections::HashSet<String>,
+    /// Library folders and tags, saved to the global `library.json` on change.
+    #[serde(skip)]
+    pub library_meta: crate::library_meta::LibraryMeta,
     /// Extra folders the library scans, on top of the bundled shaders and
     /// assets dirs. Persisted to `.kovvboj/folders.json` as they are added.
     #[serde(skip)]
@@ -992,6 +996,7 @@ impl Default for KovvbojAppState {
             audio_routing_snapshot: rustjay_core::AudioRoutingState::default(),
             audio_input: None,
             favourites: std::collections::HashSet::new(),
+            library_meta: Default::default(),
             library_folders: Vec::new(),
             #[cfg(feature = "mixer")]
             saved_layers: Vec::new(),
@@ -2394,6 +2399,8 @@ impl EffectPlugin for KovvbojRootPlugin {
                 // not just ones opened by hand.
                 crate::persistence::push_recent(&state.workspace.dir);
                 state.favourites = state.workspace.load_favourites();
+                state.library_meta =
+                    crate::library_meta::LibraryMeta::load(&state.workspace.library_meta_path());
                 state.library_folders = state.workspace.load_folders();
                 state.previs = crate::previs::Previs::open(&state.workspace.dir);
                 state.saved_layers = state.workspace.load_layers();
