@@ -219,13 +219,17 @@ impl AnyEguiTab for EffectsTab {
                                entry: &crate::sources::SourceEntry,
                                is_effect: bool,
                                place: &str| {
-                    // Senses clicks under its children, for the right-click
-                    // menu: the buttons on the row still take their own.
-                    let builder = egui::UiBuilder::new()
-                        .id_salt(("librow", place, &entry.id))
-                        .sense(egui::Sense::click())
-                        .layout(egui::Layout::left_to_right(egui::Align::Center));
-                    let response = ui.scope_builder(builder, |ui| {
+                    // The right-click menu's anchor: the row's own rect,
+                    // sensed before its widgets so their clicks stay theirs,
+                    // with an id of its own so the menu stays open when
+                    // rows above it come and go.
+                    let mut name: Option<egui::Response> = None;
+                    let response = ui.horizontal(|ui| {
+                        let menu = ui.interact(
+                            ui.max_rect(),
+                            egui::Id::unique(("librow", place, &entry.id)),
+                            egui::Sense::click(),
+                        );
                         // The star leads: the panel's right edge already
                         // carries the scroll bar and the resize grip, and a
                         // star tucked under either is unclickable.
@@ -376,15 +380,20 @@ impl AnyEguiTab for EffectsTab {
                                     let label = egui::Label::new(text).truncate().selectable(false);
                                     match (is_effect, &entry.path) {
                                         (true, Some(path)) => {
-                                            ui.dnd_drag_source(
-                                                ui.scope_id().with(("libfx", &entry.id)),
-                                                ChainDrag::LibraryIsf { path: path.clone() },
-                                                |ui| {
-                                                    ui.add(label);
-                                                },
-                                            )
-                                            .response
-                                            .on_hover_text("Drag onto a layer's chain");
+                                            // Clicks as well as drags: a
+                                            // drag-only widget on top keeps
+                                            // the right-click from the row.
+                                            let dragged = ui
+                                                .dnd_drag_source(
+                                                    ui.scope_id().with(("libfx", &entry.id)),
+                                                    ChainDrag::LibraryIsf { path: path.clone() },
+                                                    |ui| {
+                                                        ui.add(label);
+                                                    },
+                                                )
+                                                .response
+                                                .on_hover_text("Drag onto a layer's chain");
+                                            name = Some(dragged.interact(egui::Sense::click()));
                                         }
                                         _ => {
                                             // Truncation is common here, so
@@ -395,9 +404,14 @@ impl AnyEguiTab for EffectsTab {
                                 },
                             );
                         });
+                        menu
                     });
+                    let anchor = match name {
+                        Some(name) => response.inner.union(name),
+                        None => response.inner,
+                    };
                     item_menu(
-                        &response.response,
+                        &anchor,
                         &entry.id,
                         &meta,
                         &edit,
@@ -872,7 +886,7 @@ impl AnyEguiTab for EffectsTab {
                 }
             });
         if let Some(meta) = edited.into_inner() {
-            if let Err(e) = meta.save(&state.workspace.library_meta_path()) {
+            if let Err(e) = meta.save() {
                 log::warn!("[Library] could not save folders and tags: {e}");
             }
             state.library_meta = meta;
@@ -1139,45 +1153,110 @@ mod tests {
     use egui::accesskit::Role;
     use egui_kittest::kittest::Queryable;
 
-    /// The row menu files and tags, and stays open while you do: a menu
-    /// that closed on the first tick would take a right-click per folder.
+    /// `riso` and `contour`, both effects; `riso` is in the folder Live
+    /// and tagged `print`.
+    fn library(dir: &std::path::Path) -> KovvbojAppState {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut app = KovvbojAppState::default();
+        for name in ["riso", "contour"] {
+            let path = dir.join(format!("{name}.fs"));
+            std::fs::write(
+                &path,
+                "/*{\"INPUTS\":[{\"NAME\":\"inputImage\",\"TYPE\":\"image\"}]}*/\nvoid main(){}\n",
+            )
+            .unwrap();
+            app.registry.shaders.push(crate::sources::SourceEntry {
+                id: name.into(),
+                name: name.into(),
+                kind: crate::sources::SourceKind::Isf,
+                path: Some(path),
+                device_index: 0,
+                text: None,
+            });
+        }
+        app.library_meta.toggle_in_folder("Live", "riso");
+        app.library_meta.add_tag("riso", "print");
+        app
+    }
+
+    type State = (EffectsTab, KovvbojAppState, EngineState);
+
+    /// The tab as the app draws it: its fonts, and egui's default of
+    /// selectable labels, which take a right-click if a row lets them.
+    fn harness(app: KovvbojAppState) -> egui_kittest::Harness<'static, State> {
+        egui_kittest::Harness::builder()
+            .with_context_setup(rustjay_gui::egui_theme::install_fonts)
+            .with_size([400.0, 800.0])
+            .build_ui_state(
+                |ui, (tab, app, engine): &mut State| tab.draw(ui, app, engine),
+                (EffectsTab::default(), app, EngineState::new()),
+            )
+    }
+
+    fn menu_open(harness: &egui_kittest::Harness<'_, State>) -> bool {
+        // The search box, plus the menu's two fields.
+        harness.query_all_by_role(Role::TextInput).count() == 3
+    }
+
+    /// An effect's name opens the row menu, and the menu stays open while
+    /// what you do in it moves the rows: filing into a folder above, and a
+    /// new tag adding a row of chips.
     #[test]
-    fn a_row_menu_files_and_tags_without_closing() {
-        let mut meta = LibraryMeta::default();
-        meta.toggle_in_folder("Live", "riso");
-        let mut harness = egui_kittest::Harness::builder().build_ui_state(
-            |ui, (meta, folder, tag): &mut (LibraryMeta, String, String)| {
-                let row = ui.add(egui::Label::new("contour").sense(egui::Sense::click()));
-                let before = meta.clone();
-                let edited = std::cell::RefCell::new(None);
-                let edit = |f: &dyn Fn(&mut LibraryMeta)| {
-                    f(edited.borrow_mut().get_or_insert_with(|| before.clone()))
-                };
-                item_menu(&row, "contour", &before, &edit, folder, tag);
-                if let Some(m) = edited.into_inner() {
-                    *meta = m;
-                }
-            },
-            (meta, String::new(), String::new()),
-        );
+    fn the_row_menu_opens_on_an_effects_name_and_stays_open_as_rows_move() {
+        let dir = std::env::temp_dir().join(format!("kovvboj-libmenu-{}", std::process::id()));
+        let mut harness = harness(library(&dir));
         harness.get_by_label("contour").click_secondary();
         harness.run();
+        assert!(
+            menu_open(&harness),
+            "right-clicking an effect's name did nothing"
+        );
+
         harness.get_by_label("Live").click();
         harness.run();
-        assert_eq!(harness.state().0.folders["Live"], ["riso", "contour"]);
+        assert_eq!(
+            harness.state().1.library_meta.folders["Live"],
+            ["riso", "contour"]
+        );
+        assert!(
+            menu_open(&harness),
+            "filing into the folder above closed the menu"
+        );
 
-        let fields: Vec<_> = harness.query_all_by_role(Role::TextInput).collect();
-        assert_eq!(fields.len(), 2, "the menu closed after the tick");
-        fields[1].focus();
+        let field = harness.query_all_by_role(Role::TextInput).nth(2).unwrap();
+        field.focus();
         harness.run();
         harness
-            .get_all_by_role(Role::TextInput)
-            .nth(1)
+            .query_all_by_role(Role::TextInput)
+            .nth(2)
             .unwrap()
             .type_text("Glitch");
         harness.key_press(egui::Key::Enter);
         harness.run();
-        assert!(harness.state().0.has_tag("contour", "glitch"));
+        assert!(harness.state().1.library_meta.has_tag("contour", "glitch"));
+        assert!(menu_open(&harness), "a new tag closed the menu");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A row sits under its heading, not partway down the panel.
+    #[test]
+    fn rows_sit_under_their_headings() {
+        let dir = std::env::temp_dir().join(format!("kovvboj-librows-{}", std::process::id()));
+        let harness = harness(library(&dir));
+        let riso: Vec<f32> = harness
+            .query_all_by_label("riso")
+            .map(|n| n.rect().top())
+            .collect();
+        let contour = harness.get_by_label("contour").rect().top();
+        // In Live, then in EFFECTS with contour a row below it.
+        assert_eq!(riso.len(), 2);
+        assert!(riso[0] < 120.0, "the first row is at y={}", riso[0]);
+        assert!(
+            (contour - riso[1]).abs() < 40.0,
+            "riso at y={}, contour at y={contour}",
+            riso[1]
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A folder lists what is in it, beside its own section; a tag chip

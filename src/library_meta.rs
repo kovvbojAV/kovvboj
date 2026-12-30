@@ -3,7 +3,7 @@
 //! (`SourceEntry::id`), and live beside them, global to the rig.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -12,36 +12,75 @@ pub struct LibraryMeta {
     pub folders: BTreeMap<String, Vec<String>>,
     /// Id → its tags.
     pub tags: BTreeMap<String, BTreeSet<String>>,
+    /// Where it was loaded from, and saves back to. `None` (never loaded:
+    /// a test, say) saves nowhere.
+    #[serde(skip)]
+    path: Option<PathBuf>,
 }
 
 impl LibraryMeta {
-    /// A missing file means no folders or tags yet. One that won't parse is
-    /// moved aside to `<name>.bak` rather than read as empty, which the next
-    /// save would write over.
+    /// A missing file means no folders or tags yet. One that can't be read,
+    /// however, is moved aside to `<name>.<secs>.bak` rather than read as
+    /// empty, which the next save would write over.
     pub fn load(path: &Path) -> Self {
-        let Ok(json) = std::fs::read_to_string(path) else {
-            return Self::default();
-        };
-        serde_json::from_str(&json).unwrap_or_else(|e| {
-            let bak = path.with_extension("json.bak");
-            log::warn!(
-                "[Library] {} unreadable ({e}); kept as {}",
-                path.display(),
-                bak.display()
-            );
-            let _ = std::fs::rename(path, bak);
-            Self::default()
-        })
+        let meta = Self::read(path).unwrap_or_else(|e| {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let aside = path.with_extension(format!("json.{secs}.bak"));
+            match std::fs::rename(path, &aside) {
+                Ok(()) => log::warn!(
+                    "[Library] {} unreadable ({e}); kept as {}",
+                    path.display(),
+                    aside.display()
+                ),
+                Err(m) => log::error!(
+                    "[Library] {} unreadable ({e}), and not moved aside ({m})",
+                    path.display()
+                ),
+            }
+            None
+        });
+        Self {
+            path: Some(path.to_path_buf()),
+            ..meta.unwrap_or_default()
+        }
     }
 
-    /// Written whole to a temporary file and renamed over, so a crash
-    /// mid-write leaves the old file rather than half of the new one.
-    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+    /// `Ok(None)` when there is no file yet.
+    fn read(path: &Path) -> Result<Option<Self>, String> {
+        match std::fs::read_to_string(path) {
+            Ok(json) => serde_json::from_str(&json)
+                .map(Some)
+                .map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Never over a file this build can't read: `load` moves one aside, so
+    /// one there now is one it couldn't move, or that something else wrote
+    /// since. Written to a temporary of this process's own, synced, then
+    /// renamed over, so a crash leaves the old file whole.
+    ///
+    /// ponytail: two instances still race, and the last save wins.
+    pub fn save(&self) -> anyhow::Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        if let Err(e) = Self::read(path) {
+            anyhow::bail!(
+                "{} can't be read ({e}); not writing over it",
+                path.display()
+            );
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        let mut file = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut file, serde_json::to_string_pretty(self)?.as_bytes())?;
+        file.sync_all()?;
         std::fs::rename(tmp, path)?;
         Ok(())
     }
@@ -132,8 +171,12 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("kovvboj-libmeta-{}", std::process::id()));
         let path = dir.join("library.json");
-        m.save(&path).unwrap();
-        assert_eq!(LibraryMeta::load(&path), m);
+        let saved = LibraryMeta {
+            path: Some(path.clone()),
+            ..m.clone()
+        };
+        saved.save().unwrap();
+        assert_eq!(LibraryMeta::load(&path), saved);
 
         m.toggle_in_folder("Set 1", "riso");
         m.remove_tag("riso", "print");
@@ -154,19 +197,34 @@ mod tests {
         assert_eq!(m.folders["c"], ["x"]);
     }
 
-    /// A file this build can't read must still be there afterwards: loading
-    /// it as empty and then saving would wipe every folder and tag.
+    /// A file this build can't read must still be there afterwards, however
+    /// it can't be read: loading it as empty and then saving would wipe
+    /// every folder and tag.
     #[test]
     fn an_unreadable_file_is_kept_aside_not_written_over() {
-        let dir = std::env::temp_dir().join(format!("kovvboj-libmeta-bad-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("library.json");
-        std::fs::write(&path, "{\"folders\": [1, 2]}").unwrap();
-        assert_eq!(LibraryMeta::load(&path), LibraryMeta::default());
-        assert_eq!(
-            std::fs::read_to_string(dir.join("library.json.bak")).unwrap(),
-            "{\"folders\": [1, 2]}"
-        );
-        let _ = std::fs::remove_dir_all(dir);
+        let not_json: &[u8] = b"{\"folders\": [1, 2]}";
+        let not_utf8: &[u8] = b"{\"folders\":{\"Caf\xe9\":[\"riso\"]},\"tags\":{}}";
+        for (n, bytes) in [not_json, not_utf8].into_iter().enumerate() {
+            let dir = std::env::temp_dir()
+                .join(format!("kovvboj-libmeta-bad-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("library.json");
+            std::fs::write(&path, bytes).unwrap();
+            let loaded = LibraryMeta::load(&path);
+            assert!(loaded.folders.is_empty() && loaded.tags.is_empty());
+            let kept: Vec<Vec<u8>> = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+                .map(|e| std::fs::read(e.path()).unwrap())
+                .collect();
+            assert_eq!(kept, [bytes], "case {n}: not kept aside");
+            // And if one turns up after loading, a save leaves it alone.
+            std::fs::write(&path, bytes).unwrap();
+            assert!(loaded.save().is_err(), "case {n}: saved over it");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
