@@ -228,18 +228,28 @@ impl SpatialRuntime {
 /// Patch the rig's bars from `start` (universe, channel), `footprint`
 /// channels a pixel, back to back. A bar that fits in a universe is never
 /// split; a longer one runs on into the next a whole pixel at a time, as
-/// `pack_fixtures` writes it.
-fn patch_rows(bars: &[(String, usize)], start: (u16, u16), footprint: usize) -> Vec<FixtureRow> {
+/// `pack_fixtures` writes it. A bar on another port than the one before it
+/// (the model's `port`) starts a fresh universe.
+fn patch_rows(
+    bars: &[(String, usize, Option<String>)],
+    start: (u16, u16),
+    footprint: usize,
+) -> Vec<FixtureRow> {
     let footprint = footprint.clamp(1, 512);
     let mut universe = start.0;
     // The next free channel, 1-based.
     let mut next = start.1.clamp(1, 512) as usize;
+    let mut port = None;
     bars.iter()
-        .map(|(name, pixels)| {
+        .map(|(name, pixels, bar_port)| {
             let total = pixels * footprint;
             let fits_here = next + total - 1 <= 512;
             let first_pixel_fits = next + footprint - 1 <= 512;
-            if !fits_here && (total <= 512 || !first_pixel_fits) {
+            // A bar always leaves `next` past its last pixel, never at 1, so a
+            // new port always moves on.
+            let new_port = port.is_some_and(|p| p != bar_port);
+            port = Some(bar_port);
+            if new_port || (!fits_here && (total <= 512 || !first_pixel_fits)) {
                 universe = universe.wrapping_add(1);
                 next = 1;
             }
@@ -317,12 +327,12 @@ pub fn prepare(
         .map_or(3, |p| p.footprint());
     let wanted = (patch, footprint);
     if rt.patch.as_ref() != Some(&wanted) {
-        let bars: Vec<(String, usize)> = scene
+        let bars: Vec<_> = scene
             .probes()
             .layout
             .fixtures
             .iter()
-            .map(|f| (f.name.clone(), f.probe_count))
+            .map(|f| (f.name.clone(), f.probe_count, f.port.clone()))
             .collect();
         let start = (wanted.0.start_universe, wanted.0.start_channel);
         rt.fixtures = patch_rows(&bars, start, footprint);
@@ -772,7 +782,7 @@ mod tests {
     /// runs on a pixel at a time.
     #[test]
     fn patch_rows_pack_bars_whole_and_run_long_ones_on() {
-        let bar = |n| ("LED".to_string(), n);
+        let bar = |n| ("LED".to_string(), n, None);
         let at = |rows: Vec<FixtureRow>| {
             rows.iter()
                 .map(|r| (r.universe, r.channel))
@@ -790,6 +800,24 @@ mod tests {
         // 170 RGBW pixels: 2 fit from ch 505, 128 fill U6, 40 end U7 at ch 160.
         let long = at(patch_rows(&[bar(170), bar(1)], (5, 505), 4));
         assert_eq!(long, [(5, 505), (7, 161)]);
+        // Each port starts a fresh universe; one that fills its last universe
+        // exactly (128 RGBW pixels) moves on once, not twice.
+        let port = |n, p: &str| ("LED".to_string(), n, Some(p.to_string()));
+        let ports = [
+            port(24, "P1"),
+            port(24, "P1"),
+            port(24, "P2"),
+            port(170, "P3"),
+            port(24, "P4"),
+        ];
+        assert_eq!(
+            at(patch_rows(&ports, (1, 1), 3)),
+            [(1, 1), (1, 73), (2, 1), (3, 1), (4, 1)]
+        );
+        assert_eq!(
+            at(patch_rows(&[port(128, "A"), port(1, "B")], (1, 1), 4)),
+            [(1, 1), (2, 1)]
+        );
     }
 
     /// Typing a projector's name changes the scene's projectors on every

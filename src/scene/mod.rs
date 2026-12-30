@@ -733,7 +733,7 @@ mod tests {
         for _ in 0..n {
             routing
                 .matrix
-                .add_route(FftBand::Mid, ModulationTarget::Brightness);
+                .add_route(FftBand::Mid, ModulationTarget::Custom("glow".into()));
         }
         Scene::from_mixer(&rustjay_mixer::Mixer::new(), &Default::default())
             .with_audio_routing(&routing)

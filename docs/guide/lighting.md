@@ -131,6 +131,9 @@ Blender and export. KOVVBOJ reads it; it doesn't edit it.
 - **Pixel bars** are objects named `LED_…`. Put the origin at the middle of
   the bar, with its local **+Y** running from the first pixel to the last.
   Give each two custom properties: `pixels` (1–170) and `length` (metres).
+  An optional third, `port` (text or a number), names the controller output
+  the bar is wired to: each new port starts at channel 1 of the next
+  universe, so keep a port's bars together.
   In Blender's glTF export, tick **Include → Custom Properties**, or the
   bars won't load.
 - **Surfaces** are meshes named `SURFACE_<name>`, UV-unwrapped. Each shows
@@ -175,8 +178,9 @@ pick the bars' **profile** (RGB, GRB, RGBW, and the rest of the fixture
 profiles). Each pixel takes the profile's channels, through the output's
 gamma, as a segment's do. Its colour trims (brightness, gain, dimmer and
 white) are under **Colour** in the 3D layer's inspector. The bars are patched
-one after another from the start, in the order they're in the file. A bar
-that fits in a universe is never split; a longer one carries on into the next
+one after another from the start, in the order the rig list shows them, and
+each new `port` starts at channel 1 of the next universe (bars without one
+count as one port). A bar that fits in a universe is never split; a longer one carries on into the next
 universe a whole pixel at a time. The rig list in **STAGE → 3D** shows every
 bar's address.
 
