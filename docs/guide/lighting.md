@@ -258,10 +258,13 @@ Where each LED sits:
 - **3D rig:** seen from the front. The rig samples a 16 m square facing
   front, and ignores depth. LEDs outside that square show its edge, and the
   export says how many.
-
-An output can't be exported if its rig's **Source** is **Projectors**. Where
-beams overlap the light adds up, so there's no single picture. Pick a
-picture as the Source instead.
+- **3D rig lit by a projector** (Source **Projectors**): where the beam lands
+  on it. The projector must be the only one lighting the rig: where beams
+  overlap the light adds up, so there's no single picture. Its STAGE
+  projector must draw no surfaces and not be rotated, so that it shows the
+  master. LEDs outside the beam are left out of the map: they're dark in
+  KOVVBOJ and stay dark on the box. The rig must be running, as it is while
+  an output that carries it is on.
 
 The export also says what a box won't show:
 

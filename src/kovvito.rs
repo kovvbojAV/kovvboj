@@ -21,6 +21,24 @@ pub use map::{Map, ledmap};
 mod send;
 pub use send::{box_url, send};
 
+/// Where a 3D rig's one lit virtual projector throws its picture on each of
+/// the rig's LEDs, in probe order: `SpatialScene::projector_uv`, `None` off
+/// its beam. Only the running rig knows where its projectors are
+/// (`crate::spatial::SpatialRuntime::beam`), so the caller brings it.
+#[derive(Debug, Clone)]
+pub struct Beam {
+    pub projector: String,
+    pub uv: Vec<Option<[f32; 2]>>,
+}
+
+/// What a show folder writes maps for: the stage, its lighting outputs'
+/// indices, and the running rig's beam when projectors light it.
+pub type Maps<'a> = (
+    &'a crate::stage::KovvbojStage,
+    &'a [usize],
+    Option<&'a Result<Beam, String>>,
+);
+
 /// The most a box takes in one look file (`PUT /api/looks/<file>`).
 const MAX_FILE: u64 = 1 << 20;
 
@@ -333,7 +351,7 @@ fn unique(name: String, taken: &mut BTreeSet<String>) -> String {
 /// what it wrote and what a box won't show, or why it couldn't.
 pub fn write_show(
     scene: &Scene,
-    maps: Option<(&crate::stage::KovvbojStage, &[usize])>,
+    maps: Option<Maps<'_>>,
     looks: &[String],
     base: &Path,
     dir: &Path,
@@ -356,7 +374,7 @@ pub fn write_show(
         });
     }
     #[cfg(feature = "projection")]
-    if let Some((stage, outputs)) = maps {
+    if let Some((stage, outputs, beam)) = maps {
         let names: std::collections::HashMap<String, String> = scene
             .topology
             .iter()
@@ -365,7 +383,7 @@ pub fn write_show(
             .collect();
         let mut taken = BTreeSet::new();
         for &i in outputs {
-            let made = ledmap(stage, i, &names).and_then(|mut m| {
+            let made = ledmap(stage, i, &names, beam).and_then(|mut m| {
                 m.name = unique(m.name, &mut taken);
                 let path = dir.join(format!("{}.ledmap.json", m.name));
                 // The LED surface's own map: writing over it would move the

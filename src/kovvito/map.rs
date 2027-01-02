@@ -2,7 +2,7 @@
 //! (rustjay-ledmap's `format.rs`): every LED it sends, at its own address,
 //! at the point of the picture it shows in kovvboj.
 
-use super::box_name;
+use super::{Beam, box_name};
 use std::collections::BTreeSet;
 
 /// A lighting output flattened into the box's `ledmap.json`.
@@ -124,6 +124,7 @@ pub fn ledmap(
     stage: &crate::stage::KovvbojStage,
     index: usize,
     names: &std::collections::HashMap<String, String>,
+    beam: Option<&Result<Beam, String>>,
 ) -> Result<Map, String> {
     use crate::stage::OutputType;
     let output = stage
@@ -240,6 +241,8 @@ pub fn ledmap(
         }
     }
 
+    #[cfg(not(feature = "spatial"))]
+    let _ = beam;
     #[cfg(feature = "spatial")]
     if output.spatial.is_some() {
         rig(
@@ -249,6 +252,7 @@ pub fn ledmap(
             &mut warnings,
             &mut white,
             &layer,
+            beam,
         )?;
     }
 
@@ -394,8 +398,10 @@ pub fn ledmap(
 /// The 3D rig's LEDs, flattened as kovvboj samples them: each pixel reads the
 /// source at `x/16 + ½, ½ − y/16` (world metres, depth ignored), then the
 /// source's crop, clamped to the picture's edge (rustjay-spatial's
-/// `probe.wgsl`, `projected_input`). Patched as kovvboj patches it: from the
-/// first lighting output carrying it, bar after bar (`patch_rows`).
+/// `probe.wgsl`, `projected_input`); or, lit by projectors, the picture where
+/// the one lit projector's beam lands on it (`beam`), and nothing off the
+/// beam. Patched as kovvboj patches it: from the first lighting output
+/// carrying it, bar after bar (`patch_rows`).
 // ponytail: mirrors the shader's flat front projection by hand; if the engine
 // gives the rig another projection, this has to follow it.
 #[cfg(feature = "spatial")]
@@ -406,9 +412,12 @@ fn rig(
     warnings: &mut Vec<String>,
     white: &mut Vec<String>,
     layer: &dyn Fn(&str) -> String,
+    beam: Option<&Result<Beam, String>>,
 ) -> Result<(), String> {
     use crate::stage::{SpatialSource, SurfaceSource};
     let config = &stage.spatial;
+    // Through the projector's beam, or the flat front view and a crop.
+    let mut through: Option<&Beam> = None;
     let (picture, crop) = match &config.source {
         SpatialSource::Master => ("the master".to_string(), [0.0, 0.0, 1.0, 1.0]),
         SpatialSource::Deck(d) => (
@@ -428,13 +437,20 @@ fn rig(
             };
             (picture, s.uv_crop_rect)
         }
-        SpatialSource::Projectors => {
-            return Err(
-                "the 3D rig takes the projectors' light, where beams overlap and add up: \
-                        there's no one picture to flatten it to. Set its Source to a picture"
-                    .into(),
-            );
-        }
+        SpatialSource::Projectors => match beam {
+            Some(Ok(beam)) => {
+                through = Some(beam);
+                ("the master".to_string(), [0.0, 0.0, 1.0, 1.0])
+            }
+            Some(Err(why)) => return Err(format!("the 3D rig: {why}")),
+            None => {
+                return Err(
+                    "the 3D rig takes the projectors' light, which only the running \
+                            rig knows: export it from File → Export for kovvito…"
+                        .into(),
+                );
+            }
+        },
     };
     pictures.insert(picture);
     let patch = stage
@@ -473,18 +489,37 @@ fn rig(
         (patch.start_universe, patch.start_channel),
         p.footprint(),
     );
-    let mut positions = layout.positions.iter();
-    let mut clamped = 0;
+    if through.is_some_and(|b| b.uv.len() != layout.positions.len()) {
+        return Err(format!(
+            "the running 3D rig isn't the model at {}",
+            config.model_path
+        ));
+    }
+    let mut positions = layout.positions.iter().enumerate();
+    let (mut clamped, mut dark) = (0, 0);
     for row in rows {
         for ((universe, channel), pos) in
             addresses(row.pixels, row.footprint, row.universe, row.channel)
                 .into_iter()
                 .zip(positions.by_ref())
         {
-            let flat = [pos[0] / 16.0 + 0.5, 0.5 - pos[1] / 16.0];
-            let uv = [0, 1].map(|a| crop[a] + (crop[a + 2] - crop[a]) * flat[a]);
-            clamped += usize::from(uv.iter().any(|c| !(0.0..=1.0).contains(c)));
-            let uv = uv.map(|c| c.clamp(0.0, 1.0));
+            let (probe, pos) = pos;
+            let uv = match through {
+                // Off the beam it's dark in kovvboj: left out, dark on a box.
+                Some(beam) => match beam.uv[probe] {
+                    Some(uv) => uv,
+                    None => {
+                        dark += 1;
+                        continue;
+                    }
+                },
+                None => {
+                    let flat = [pos[0] / 16.0 + 0.5, 0.5 - pos[1] / 16.0];
+                    let uv = [0, 1].map(|a| crop[a] + (crop[a + 2] - crop[a]) * flat[a]);
+                    clamped += usize::from(uv.iter().any(|c| !(0.0..=1.0).contains(c)));
+                    uv.map(|c| c.clamp(0.0, 1.0))
+                }
+            };
             points.push(Point {
                 uv,
                 universe,
@@ -492,6 +527,14 @@ fn rig(
                 order: order.clone(),
             });
         }
+    }
+    if let Some(beam) = through
+        && dark > 0
+    {
+        warnings.push(format!(
+            "{dark} rig LED(s) outside projector {}'s beam: left out, so dark, as in kovvboj",
+            beam.projector
+        ));
     }
     if clamped > 0 {
         warnings.push(format!(
@@ -618,7 +661,13 @@ mod tests {
 
         let dir = temp("segments");
         let scene = Scene::from_mixer(&rustjay_mixer::Mixer::new(), &Default::default());
-        let lines = write_show(&scene, Some((&stage, &[0])), &[], Path::new("/"), &dir);
+        let lines = write_show(
+            &scene,
+            Some((&stage, &[0], None)),
+            &[],
+            Path::new("/"),
+            &dir,
+        );
         assert!(
             lines[0].starts_with("Box B.ledmap.json: 10 LEDs, Art-Net universes 0–3"),
             "{lines:?}"
@@ -676,7 +725,7 @@ mod tests {
 
         // A white kovvboj keeps in R, G and B, a box still takes out.
         stage.lighting_outputs[0].segments[1] = rgbw(WhiteMode::Min { amount: 1.0 });
-        let warned = ledmap(&stage, 0, &Default::default())
+        let warned = ledmap(&stage, 0, &Default::default(), None)
             .unwrap()
             .warnings
             .join("\n");
@@ -736,7 +785,7 @@ mod tests {
             gamma: 1.0,
             ..Default::default()
         });
-        let map = ledmap(&stage, 0, &Default::default()).unwrap().map;
+        let map = ledmap(&stage, 0, &Default::default(), None).unwrap().map;
 
         // kovvboj: the tile over the quad's bounds at canvas size, sampled
         // through the quad; the box: the whole picture, sampled where the map says.
@@ -785,7 +834,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        let map = ledmap(&stage, 0, &Default::default()).unwrap().map;
+        let map = ledmap(&stage, 0, &Default::default(), None).unwrap().map;
         let model = rustjay_spatial::model::SpatialModel::load(&stage.spatial.model_path).unwrap();
         let positions = &model.layout.positions;
         assert_eq!(map.leds.len(), positions.len());
@@ -815,8 +864,89 @@ mod tests {
         }
 
         stage.spatial.source = SpatialSource::Projectors;
-        let refused = ledmap(&stage, 0, &Default::default()).unwrap_err();
-        assert!(refused.contains("no one picture"), "{refused}");
+        let refused = ledmap(&stage, 0, &Default::default(), None).unwrap_err();
+        assert!(refused.contains("only the running"), "{refused}");
+    }
+
+    /// Lit by a projector, each rig LED shows the picture where the beam
+    /// lands on it, at the address kovvboj packs it to; off the beam it's
+    /// left out, dark as in kovvboj; and the running rig's reasons come through.
+    #[cfg(feature = "spatial")]
+    #[test]
+    fn a_projector_lit_rig_flattens_through_its_beam() {
+        use crate::stage::{SpatialPatch, SpatialSource};
+        let mut stage = crate::stage::KovvbojStage::new();
+        stage.spatial.model_path =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/led-cube.gltf").into();
+        stage.spatial.source = SpatialSource::Projectors;
+        stage.lighting_outputs.push(crate::stage::LightingOutput {
+            segments: vec![],
+            spatial: Some(SpatialPatch {
+                start_universe: 1,
+                start_channel: 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let model = rustjay_spatial::model::SpatialModel::load(&stage.spatial.model_path).unwrap();
+        let n = model.layout.positions.len();
+        // Every third probe off the beam; the rest at a point of their own.
+        let at = |k: usize| {
+            (!k.is_multiple_of(3)).then(|| [k as f32 / n as f32, 1.0 - k as f32 / n as f32])
+        };
+        let beam = Ok(Beam {
+            projector: "P".into(),
+            uv: (0..n).map(at).collect(),
+        });
+        let made = ledmap(&stage, 0, &Default::default(), Some(&beam)).unwrap();
+        assert_eq!(
+            made.map.leds.len(),
+            (0..n).filter(|k| !k.is_multiple_of(3)).count()
+        );
+        assert!(
+            made.warnings.iter().any(|w| w.starts_with(&format!(
+                "{} rig LED(s) outside projector P's beam",
+                n.div_ceil(3)
+            ))),
+            "{:?}",
+            made.warnings
+        );
+
+        // kovvboj's packing, each pixel's bytes its probe index.
+        let bars: Vec<_> = model
+            .layout
+            .fixtures
+            .iter()
+            .map(|f| (f.name.clone(), f.probe_count, f.port.clone()))
+            .collect();
+        let mut frame = rustjay_lighting::DmxFrame::new();
+        let mut first = 0u32;
+        for row in crate::spatial::patch_rows(&bars, (1, 1), 3) {
+            let data: Vec<u8> = (first..first + row.pixels as u32)
+                .flat_map(|k| [k as u8, (k >> 8) as u8, 0])
+                .collect();
+            rustjay_lighting::pack_fixtures(&mut frame, 3, &data, row.universe, row.channel);
+            first += row.pixels as u32;
+        }
+        for led in &made.map.leds {
+            let data = frame.get(led.universe).unwrap();
+            let c = led.channel as usize - 1;
+            let k = data[c] as usize | (data[c + 1] as usize) << 8;
+            assert_eq!(Some([led.u, led.v]), at(k), "LED {} is probe {k}", led.i);
+        }
+
+        let why = Err("2 projectors light it".to_string());
+        let refused = ledmap(&stage, 0, &Default::default(), Some(&why)).unwrap_err();
+        assert!(
+            refused.contains("the 3D rig: 2 projectors light it"),
+            "{refused}"
+        );
+        let short = Ok(Beam {
+            projector: "P".into(),
+            uv: vec![None; n - 1],
+        });
+        let refused = ledmap(&stage, 0, &Default::default(), Some(&short)).unwrap_err();
+        assert!(refused.contains("isn't the model"), "{refused}");
     }
     /// A show exported into the folder the LED surface's own map sits in
     /// leaves that map alone: writing over it would move the live LEDs.
@@ -858,7 +988,13 @@ mod tests {
             ..Default::default()
         });
         let scene = Scene::from_mixer(&rustjay_mixer::Mixer::new(), &Default::default());
-        let lines = write_show(&scene, Some((&stage, &[0])), &[], Path::new("/"), &dir);
+        let lines = write_show(
+            &scene,
+            Some((&stage, &[0], None)),
+            &[],
+            Path::new("/"),
+            &dir,
+        );
         assert_eq!(std::fs::read(&map).unwrap(), before, "{lines:?}");
         assert!(lines[0].contains("LED surface's own map"), "{lines:?}");
         let _ = std::fs::remove_dir_all(&dir);

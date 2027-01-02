@@ -173,6 +173,66 @@ impl SpatialRuntime {
         }
     }
 
+    /// Where the rig's one lit virtual projector throws its picture on each
+    /// LED, in probe order, to flatten the rig for a kovvito box: only the
+    /// running scene knows where its projectors are. Its picture must be the
+    /// master, as a STAGE projector that draws no surfaces and isn't rotated
+    /// shows it; overlapping beams add up, so more than one lit is refused.
+    pub fn beam(&self, stage: &KovvbojStage) -> Result<crate::kovvito::Beam, String> {
+        let scene = self
+            .scene
+            .as_ref()
+            .ok_or("it isn't loaded: set its model in STAGE's 3D layer")?;
+        let scene = scene.lock().unwrap_or_else(|e| e.into_inner());
+        let lit: Vec<&String> = self
+            .projectors
+            .iter()
+            .zip(&self.pictures)
+            .filter(|(_, p)| p.is_some())
+            .map(|(name, _)| name)
+            .collect();
+        let name = match lit.as_slice() {
+            [one] => *one,
+            [] => {
+                return Err(
+                    "no projector lights it: it needs its STAGE projector's picture, \
+                            so keep an output that carries it switched on"
+                        .into(),
+                );
+            }
+            many => {
+                return Err(format!(
+                    "{} projectors light it, and where beams overlap the light adds up: \
+                     there's no one picture to flatten it to",
+                    many.len()
+                ));
+            }
+        };
+        let projector = stage.projectors.iter().find(|p| &p.name == name);
+        match projector {
+            None => return Err(format!("there's no STAGE projector {name}")),
+            Some(p) if !stage.surfaces_for(p).is_empty() => {
+                return Err(format!(
+                    "projector {name} draws STAGE surfaces, and flattening through their warps \
+                     isn't built: one that draws none shows the master"
+                ));
+            }
+            Some(p) if p.rotation != crate::stage::OutputRotation::Deg0 => {
+                return Err(format!("projector {name} is rotated"));
+            }
+            Some(_) => {}
+        }
+        let positions = &scene.probes().layout.positions;
+        let uv = positions
+            .iter()
+            .map(|p| scene.projector_uv(name, [p[0], p[1], p[2]]))
+            .collect();
+        Ok(crate::kovvito::Beam {
+            projector: name.clone(),
+            uv,
+        })
+    }
+
     /// The channels the rig takes at its current patch, for a lighting
     /// device's overlap check.
     pub fn spans(&self, owner: &str, output_type: &OutputType) -> Vec<PatchSpan> {

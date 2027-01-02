@@ -124,7 +124,9 @@ fn body(ui: &mut egui::Ui, state: &mut KovvbojAppState, w: &mut Window) {
             .filter(|i| !w.skipped.contains(&format!("output:{}", outputs[*i])))
             .collect();
         #[cfg(feature = "projection")]
-        let maps = Some((&state.stage, picked.as_slice()));
+        let beam = beam(state);
+        #[cfg(feature = "projection")]
+        let maps = Some((&state.stage, picked.as_slice(), beam.as_ref()));
         #[cfg(not(feature = "projection"))]
         let maps = None;
         let lines = match snapshot(state) {
@@ -179,10 +181,10 @@ fn body(ui: &mut egui::Ui, state: &mut KovvbojAppState, w: &mut Window) {
                 .lighting_outputs
                 .iter()
                 .position(|o| &o.name == name)?;
-            Some((state.stage.clone(), i))
+            Some((state.stage.clone(), i, beam(state)))
         });
         #[cfg(not(feature = "projection"))]
-        let map: Option<(crate::stage::KovvbojStage, usize)> = None;
+        let map: Option<Picked> = None;
         let (address, done, busy) = (w.address.clone(), w.report.clone(), w.sending.clone());
         let ctx = ui.ctx().clone();
         busy.store(true, Ordering::Relaxed);
@@ -213,10 +215,29 @@ fn report(w: &Window, lines: Vec<String>) {
     *w.report.lock().unwrap_or_else(|e| e.into_inner()) = lines;
 }
 
+/// Where the running rig's one lit projector throws, when projectors light
+/// the rig (`crate::kovvito::Beam`); `None` otherwise.
+#[cfg(feature = "projection")]
+#[cfg_attr(not(feature = "spatial"), allow(unused_variables))]
+fn beam(state: &KovvbojAppState) -> Option<Result<crate::kovvito::Beam, String>> {
+    #[cfg(feature = "spatial")]
+    if state.stage.spatial.source == crate::stage::SpatialSource::Projectors {
+        return Some(state.spatial.beam(&state.stage));
+    }
+    None
+}
+
+/// The stage, the output whose map goes to the box, and its rig's beam.
+type Picked = (
+    crate::stage::KovvbojStage,
+    usize,
+    Option<Result<crate::kovvito::Beam, String>>,
+);
+
 /// Write the show into a folder of its own, then send it to the box.
 fn send_show(
     scene: &crate::scene::Scene,
-    map: Option<(crate::stage::KovvbojStage, usize)>,
+    map: Option<Picked>,
     looks: &[String],
     address: &str,
 ) -> Vec<String> {
@@ -225,15 +246,16 @@ fn send_show(
     let base = crate::scene::topology_base();
     let maps = map
         .as_ref()
-        .map(|(stage, i)| (stage, std::slice::from_ref(i)));
+        .map(|(stage, i, beam)| (stage, std::slice::from_ref(i), beam.as_ref()));
     let mut lines = crate::kovvito::write_show(scene, maps, looks, &base, &dir);
     let protocol =
-        map.as_ref()
-            .and_then(|(stage, i)| match stage.lighting_outputs[*i].output_type {
+        map.as_ref().and_then(
+            |(stage, i, _)| match stage.lighting_outputs[*i].output_type {
                 crate::stage::OutputType::Sacn => Some("sacn"),
                 crate::stage::OutputType::ArtNet => Some("artnet"),
                 _ => None,
-            });
+            },
+        );
     lines.push(format!("Sending to {address}"));
     lines.extend(crate::kovvito::send(address, &dir, protocol));
     let _ = std::fs::remove_dir_all(&dir);
