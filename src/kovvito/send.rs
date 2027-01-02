@@ -119,6 +119,9 @@ pub fn send(address: &str, dir: &Path, protocol: Option<&str>) -> Vec<String> {
                      set LED_PROTOCOL on the box, or export the map from a {box_protocol} output"
                 ));
             }
+            if [said("protocol").as_deref(), protocol].contains(&Some("sacn")) {
+                lines.push("sACN: tick Multicast in WLED's E1.31 settings".into());
+            }
             for key in ["art_error", "look_error"] {
                 if let Some(e) = said(key) {
                     lines.push(format!("the box says: {e}"));
@@ -236,7 +239,8 @@ mod tests {
         assert_eq!(seen, want);
         assert_eq!(lines[0], "look Fire Ice: sent");
         assert!(lines[2].contains("the box sends artnet"), "{lines:?}");
-        assert_eq!(lines[3], "the box says: no such look");
+        assert_eq!(lines[3], "sACN: tick Multicast in WLED's E1.31 settings");
+        assert_eq!(lines[4], "the box says: no such look");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
