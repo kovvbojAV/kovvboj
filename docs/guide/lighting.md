@@ -276,3 +276,18 @@ The export also says what a box won't show:
 - a canvas that isn't 16:9: the box draws at 320×180;
 - an output that samples more than one picture, such as the master and a
   layer: a box shows one look across all of it.
+
+### Send straight to a box
+
+Under **Send to a box** in the same window, type the box's Tailscale name,
+for example `kovvito-b.<tailnet>.ts.net`. Pick which output's map goes to
+it, then click **Send**. KOVVBOJ uploads the ticked looks and that map over
+the box's API, with the system's `curl`, and then reads the box's LED status
+back. It tells you:
+
+- if the box sends the other protocol (Art-Net or sACN), since the map's
+  universes only mean the right thing in its own protocol;
+- why a look isn't showing, if the box gives a reason.
+
+Sending doesn't switch what's playing: choose the look on the box's LEDs
+page. This computer must be on the box's tailnet.
