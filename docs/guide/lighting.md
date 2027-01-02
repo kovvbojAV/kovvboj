@@ -245,7 +245,9 @@ and channel, and at the point of the picture it shows in KOVVBOJ. So the
 same controller setup works from KOVVBOJ and from the box, and the box
 shows what KOVVBOJ's preview shows. A map's universes belong to its
 output's protocol (Art-Net or sACN), and the map doesn't say which: set the
-box to the same protocol (`LED_PROTOCOL`). Upload the map on the box's LEDs page.
+box to the same protocol (`LED_PROTOCOL`). For sACN, tick **Multicast** in
+WLED's E1.31 settings: the box multicasts each universe. Upload the map on
+the box's LEDs page.
 Two boxes can share one look: each box's map covers its own part of the
 picture.
 
@@ -263,13 +265,14 @@ picture as the Source instead.
 
 The export also says what a box won't show:
 
-- the output's gamma, brightness and gain: the box sends the picture's own
-  values. For both to match, set the output's gamma to 1.0 and correct on
-  the controller;
-- white on RGBW LEDs: by default KOVVBOJ takes the white out of R, G and B,
-  while a box adds white and leaves them. Whites come out brighter and draw
-  more current. Set the segment's white to **Min** at 100 % for both to
-  match;
+- gamma that differs from the box's. A box applies one gamma, `LED_GAMMA`
+  (2.2, KOVVBOJ's default, unless set), to every LED. KOVVBOJ applies the
+  output's gamma to segments and the rig, and none to the LED map. So set
+  `LED_GAMMA` to match, and keep WLED's own realtime gamma off;
+- the output's brightness and gain trims;
+- white on RGBW LEDs that isn't KOVVBOJ's default: a box takes all of the
+  white out of R, G and B (**MinSubtract** at 100 %), as KOVVBOJ does by
+  default;
 - a canvas that isn't 16:9: the box draws at 320×180;
 - an output that samples more than one picture, such as the master and a
   layer: a box shows one look across all of it.

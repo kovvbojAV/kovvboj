@@ -391,6 +391,9 @@ pub fn write_show(
                         m.map.leds.len(),
                         pictures.join(" and ")
                     );
+                    if m.protocol == "sACN" {
+                        line += " (sACN: tick Multicast in WLED's E1.31 settings)";
+                    }
                     if !m.warnings.is_empty() {
                         line += &format!("; a box won't show {}", m.warnings.join("; "));
                     }
@@ -455,13 +458,18 @@ fn order_of(profile: &rustjay_lighting::FixtureProfile) -> Option<String> {
         .filter(|order| !order.is_empty())
 }
 
-/// What a box's `PointMap` does with a white channel: adds `min(r,g,b)` and
-/// leaves R, G and B. kovvboj does that only at Min 100 %; its default takes
-/// the white out of them.
+/// What a box does with a white channel (CheremyPixelPusher
+/// `pixels/src/main.rs`, `Tone`): `W = min(r,g,b)` taken out of R, G and B,
+/// all of it: kovvboj's default white, MinSubtract at 100 %.
 #[cfg(feature = "projection")]
 fn white_as_the_box(color: &rustjay_lighting::SegmentColor) -> bool {
-    color.white == rustjay_lighting::WhiteMode::Min { amount: 1.0 }
+    color.white == rustjay_lighting::WhiteMode::MinSubtract { amount: 1.0 }
 }
+
+/// The gamma a box applies to every LED unless its `LED_GAMMA` says
+/// otherwise: kovvboj's outputs' default.
+#[cfg(feature = "projection")]
+const BOX_GAMMA: f32 = 2.2;
 
 /// Whether a segment's or the rig's brightness or gain trims its colours.
 #[cfg(feature = "projection")]
@@ -708,20 +716,22 @@ pub fn ledmap(
             p.universe, p.channel
         ));
     }
-    if through_gamma && (output.gamma - 1.0).abs() > 1e-3 {
-        warnings.push(if raw {
-            format!(
-                "its gamma ({:.1}) on the segments and rig, which the LED map doesn't get: \
-                 no one controller gamma matches both",
-                output.gamma
-            )
-        } else {
-            format!(
-                "its gamma ({:.1}): a box sends the picture's own values, so for both to match \
-                 set this output's gamma to 1.0 and correct on the controller",
-                output.gamma
-            )
-        });
+    // A box applies one gamma, LED_GAMMA, to every LED; kovvboj applies the
+    // output's to the segments and the rig, and none to the LED map.
+    let gamma = output.gamma;
+    if raw && through_gamma {
+        warnings.push(format!(
+            "the LED map goes out without gamma and the segments and rig with {gamma:.1}: \
+             a box applies one LED_GAMMA to all of them"
+        ));
+    } else if raw {
+        warnings.push(format!(
+            "the LED map goes out without gamma: set LED_GAMMA=1 on the box (it applies {BOX_GAMMA} unless set)"
+        ));
+    } else if (gamma - BOX_GAMMA).abs() > 1e-3 {
+        warnings.push(format!(
+            "its gamma ({gamma:.1}): set LED_GAMMA={gamma:.1} on the box (it applies {BOX_GAMMA} unless set)"
+        ));
     }
     let trims = output
         .segments
@@ -734,9 +744,8 @@ pub fn ledmap(
     }
     if !white.is_empty() {
         warnings.push(format!(
-            "its RGBW white ({}): kovvboj takes the white out of R, G and B, a box adds \
-             W = min(R, G, B) and leaves them, so whites come out brighter and draw more current. \
-             Set their white to Min at 100 % for both to match",
+            "its RGBW white ({}): a box takes all of the white out of R, G and B \
+             (MinSubtract 100 %, kovvboj's default): set theirs to that for both to match",
             white.join(", ")
         ));
     }
@@ -1186,7 +1195,7 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
                     start_channel: 507,
                     ..Default::default()
                 },
-                rgbw(WhiteMode::Min { amount: 1.0 }),
+                rgbw(WhiteMode::default()),
             ],
             ..Default::default()
         });
@@ -1222,7 +1231,11 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
             lines[0].starts_with("Box B.ledmap.json: 10 LEDs, Art-Net universes 0–3"),
             "{lines:?}"
         );
-        assert!(!lines[0].contains("a box won't show"), "{lines:?}");
+        assert!(!lines[0].contains("RGBW white"), "{lines:?}");
+        assert!(
+            lines[0].contains("set LED_GAMMA=1.0 on the box"),
+            "{lines:?}"
+        );
         // Read back as the box reads it, and sampled by the box's PointMap.
         let map = rustjay_ledmap::LedMap::load(dir.join("Box B.ledmap.json")).unwrap();
         assert_eq!(map.space, rustjay_ledmap::Space::Canvas2d);
@@ -1243,11 +1256,22 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
             ("GRB", "RGBW")
         );
         let [w, h] = [1280, 720];
-        let by_box = rustjay_ledmap::PointMap::from_ledmap(&map).sample(
+        let mut by_box = rustjay_ledmap::PointMap::from_ledmap(&map).sample(
             &picture(w, h, &|u, v| [u, v]),
             w as usize,
             h as usize,
         );
+        // Then the box's tone (CheremyPixelPusher pixels/src/main.rs, `Tone`):
+        // gamma (LED_GAMMA, set to this output's 1.0), then on an RGBW LED the
+        // white taken out of R, G and B.
+        for led in map.leds.iter().filter(|l| l.order == "RGBW") {
+            let data = by_box.universe_mut(led.universe);
+            let first = led.channel as usize - 1;
+            let white = data[first + 3];
+            for c in &mut data[first..first + 3] {
+                *c = c.saturating_sub(white);
+            }
+        }
         for led in &map.leds {
             let (a, b) = (shown(&sent, led), shown(&by_box, led));
             assert!(
@@ -1258,8 +1282,8 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
             );
         }
 
-        // kovvboj's default white takes it out of R, G and B; a box doesn't.
-        stage.lighting_outputs[0].segments[1] = rgbw(WhiteMode::default());
+        // A white kovvboj keeps in R, G and B, a box still takes out.
+        stage.lighting_outputs[0].segments[1] = rgbw(WhiteMode::Min { amount: 1.0 });
         let warned = ledmap(&stage, 0, &Default::default())
             .unwrap()
             .warnings
