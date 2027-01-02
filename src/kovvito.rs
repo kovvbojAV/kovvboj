@@ -483,6 +483,10 @@ pub fn write_show(
                     if m.protocol == "sACN" {
                         line += " (sACN: tick Multicast in WLED's E1.31 settings)";
                     }
+                    if m.small {
+                        line += "; a box can render it at PIXELS_SIZE=160x90, a quarter of the \
+                                 work, with every LED still on a pixel of its own";
+                    }
                     if !m.warnings.is_empty() {
                         line += &format!("; a box won't show {}", m.warnings.join("; "));
                     }
