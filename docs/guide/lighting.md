@@ -205,20 +205,23 @@ Two things to check when the colours or positions come out wrong:
 ## Looks for a kovvito box
 
 A kovvito box plays LEDs on its own, without KOVVBOJ. It can show a
-*look*: one shader layer, with its values and its modulation, rendered on
-the box at 320×180 and timed by the box's clock.
+*look*: one shader layer, with its values, its modulation and its effects,
+rendered on the box at 320×180 and timed by the box's clock.
 
 To make one, select an ISF shader layer and click **Export look…** in the
 inspector, next to **Save to library**. Pick a folder. KOVVBOJ writes two
 files, named after the layer: `<name>.fs` (the shader) and `<name>.json`
-(its values and modulation). Upload both on the box's LEDs page. Over MCP,
+(its values and modulation, and its effects: each one's shader, values and
+modulation, in order). Upload both on the box's LEDs page. Over MCP,
 `export_look` writes them into the workspace's `kovvito/looks` folder.
 
-The box shows the shader and its modulation, nothing else. After an export,
-a notification lists what the box won't show. For example:
+The box shows the shader and the layer's switched-on effects, up to eight,
+nothing else. After an export, a notification lists what the box won't
+show. For example:
 
-- the layer's effects, its opacity, group and master effects, and the other
-  layers in the mix;
+- the layer's opacity, group and master effects, and the other layers in
+  the mix;
+- effects after the first eight;
 - **Sync** on the shader's clock: the box runs TIME at the clock's pace
   times **Speed**;
 - `PHASE_INPUTS`, which run at rate 1 on the box;
