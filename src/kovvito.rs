@@ -29,6 +29,8 @@ pub use send::{box_url, send};
 pub struct Beam {
     pub projector: String,
     pub uv: Vec<Option<[f32; 2]>>,
+    /// The running rig's bars (name, LEDs), to check the model on disk is it.
+    pub bars: Vec<(String, usize)>,
 }
 
 /// What a show folder writes maps for: the stage, its lighting outputs'

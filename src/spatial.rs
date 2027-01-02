@@ -175,62 +175,28 @@ impl SpatialRuntime {
 
     /// Where the rig's one lit virtual projector throws its picture on each
     /// LED, in probe order, to flatten the rig for a kovvito box: only the
-    /// running scene knows where its projectors are. Its picture must be the
-    /// master, as a STAGE projector that draws no surfaces and isn't rotated
-    /// shows it; overlapping beams add up, so more than one lit is refused.
+    /// running scene knows where its projectors are. See [`beam_of`].
     pub fn beam(&self, stage: &KovvbojStage) -> Result<crate::kovvito::Beam, String> {
         let scene = self
             .scene
             .as_ref()
             .ok_or("it isn't loaded: set its model in STAGE's 3D layer")?;
         let scene = scene.lock().unwrap_or_else(|e| e.into_inner());
-        let lit: Vec<&String> = self
+        let layout = &scene.probes().layout;
+        let lit = self
             .projectors
             .iter()
             .zip(&self.pictures)
             .filter(|(_, p)| p.is_some())
-            .map(|(name, _)| name)
+            .map(|(name, _)| {
+                let uv = layout.positions.iter();
+                let uv = uv.map(|p| scene.projector_uv(name, [p[0], p[1], p[2]]));
+                (name.clone(), uv.collect())
+            })
             .collect();
-        let name = match lit.as_slice() {
-            [one] => *one,
-            [] => {
-                return Err(
-                    "no projector lights it: it needs its STAGE projector's picture, \
-                            so keep an output that carries it switched on"
-                        .into(),
-                );
-            }
-            many => {
-                return Err(format!(
-                    "{} projectors light it, and where beams overlap the light adds up: \
-                     there's no one picture to flatten it to",
-                    many.len()
-                ));
-            }
-        };
-        let projector = stage.projectors.iter().find(|p| &p.name == name);
-        match projector {
-            None => return Err(format!("there's no STAGE projector {name}")),
-            Some(p) if !stage.surfaces_for(p).is_empty() => {
-                return Err(format!(
-                    "projector {name} draws STAGE surfaces, and flattening through their warps \
-                     isn't built: one that draws none shows the master"
-                ));
-            }
-            Some(p) if p.rotation != crate::stage::OutputRotation::Deg0 => {
-                return Err(format!("projector {name} is rotated"));
-            }
-            Some(_) => {}
-        }
-        let positions = &scene.probes().layout.positions;
-        let uv = positions
-            .iter()
-            .map(|p| scene.projector_uv(name, [p[0], p[1], p[2]]))
-            .collect();
-        Ok(crate::kovvito::Beam {
-            projector: name.clone(),
-            uv,
-        })
+        let bars = layout.fixtures.iter();
+        let bars = bars.map(|f| (f.name.clone(), f.probe_count)).collect();
+        beam_of(stage, lit, bars)
     }
 
     /// The channels the rig takes at its current patch, for a lighting
@@ -283,6 +249,73 @@ impl SpatialRuntime {
             rustjay_lighting::pack_fixtures(frame, row.footprint, &data, row.universe, row.channel);
         }
     }
+}
+
+/// The beam a rig is flattened through, from its lit virtual projectors'
+/// points on each LED (`SpatialScene::projector_uv`, in probe order) and its
+/// bars. One projector's beam may reach the rig: where beams overlap the light
+/// adds up. Its picture must be the master, as a STAGE projector shows it on a
+/// stage with no surfaces, unrotated, with no dome or edge blend on.
+pub(crate) fn beam_of(
+    stage: &KovvbojStage,
+    lit: Vec<(String, Vec<Option<[f32; 2]>>)>,
+    bars: Vec<(String, usize)>,
+) -> Result<crate::kovvito::Beam, String> {
+    let reaching: Vec<_> = lit
+        .into_iter()
+        .filter(|(_, uv)| uv.iter().any(Option::is_some))
+        .collect();
+    let (projector, uv) = match <[_; 1]>::try_from(reaching) {
+        Ok([one]) => one,
+        Err(v) if v.is_empty() => {
+            return Err(
+                "no projector's beam reaches it: it needs its STAGE projector's \
+                        picture, so keep an output that carries it switched on, and aim the \
+                        projector at it"
+                    .into(),
+            );
+        }
+        Err(v) => {
+            return Err(format!(
+                "{} projectors' beams reach it, and where beams overlap the light adds up: \
+                 there's no one picture to flatten it to",
+                v.len()
+            ));
+        }
+    };
+    let name = &projector;
+    match stage.projectors.iter().find(|p| &p.name == name) {
+        None => return Err(format!("there's no STAGE projector {name}")),
+        Some(p) if !stage.surfaces_for(p).is_empty() => {
+            return Err(format!(
+                "the stage has surfaces and projector {name} draws them (one with none of its \
+                 own draws the first), and flattening through their warps isn't built: it shows \
+                 the master only on a stage with no surfaces"
+            ));
+        }
+        Some(p) if p.rotation != crate::stage::OutputRotation::Deg0 => {
+            return Err(format!("projector {name} is rotated"));
+        }
+        Some(_) => {}
+    }
+    let dome = stage.dome_sync.as_ref();
+    if dome.is_some_and(|d| d.lock().unwrap_or_else(|e| e.into_inner()).enabled) {
+        return Err("the dome is on, so the projectors throw the master reprojected".into());
+    }
+    let blend = stage.edge_blend_sync.as_ref();
+    if blend.is_some_and(|b| {
+        b.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .any_enabled()
+    }) {
+        return Err("edge blending is on, so the projectors dim the master's edges".into());
+    }
+    Ok(crate::kovvito::Beam {
+        projector,
+        uv,
+        bars,
+    })
 }
 
 /// Patch the rig's bars from `start` (universe, channel), `footprint`
@@ -734,6 +767,71 @@ pub const VIEW_ASPECT: f32 = VIEW[0] as f32 / VIEW[1] as f32;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn beam(
+        stage: &KovvbojStage,
+        lit: &[(&str, &[Option<[f32; 2]>])],
+    ) -> Result<crate::kovvito::Beam, String> {
+        let lit = lit
+            .iter()
+            .map(|(n, uv)| (n.to_string(), uv.to_vec()))
+            .collect();
+        beam_of(stage, lit, vec![("LED_00".into(), 2)])
+    }
+
+    /// A rig flattens through the one projector whose beam reaches it,
+    /// throwing the master; anything else is refused, with the reason.
+    #[test]
+    fn a_rig_flattens_through_one_beam_that_throws_the_master() {
+        use crate::stage::{KovvbojProjector, KovvbojSurface, OutputRotation};
+        use std::sync::Arc;
+        let mut stage = KovvbojStage::new();
+        let named = |name: &str| KovvbojProjector {
+            name: name.into(),
+            ..Default::default()
+        };
+        stage.projectors = vec![named("A"), named("B")];
+        let (hits, misses): (&[_], &[_]) = (&[Some([0.5, 0.5]), None], &[None, None]);
+        let ok = beam(&stage, &[("A", hits), ("B", misses)]).unwrap();
+        assert_eq!(
+            (ok.projector.as_str(), ok.uv.as_slice()),
+            ("A", hits),
+            "B's beam misses it"
+        );
+
+        let refused = |stage: &KovvbojStage, lit: &[(&str, &[Option<[f32; 2]>])], why: &str| {
+            let e = beam(stage, lit).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        };
+        refused(&stage, &[], "no projector's beam reaches it");
+        refused(&stage, &[("A", misses)], "no projector's beam reaches it");
+        refused(
+            &stage,
+            &[("A", hits), ("B", hits)],
+            "2 projectors' beams reach it",
+        );
+        refused(&stage, &[("C", hits)], "no STAGE projector C");
+        let mut surfaced = stage.clone();
+        surfaced
+            .surfaces
+            .push(KovvbojSurface::full_frame("S", "s1"));
+        refused(&surfaced, &[("A", hits)], "the stage has surfaces");
+        let mut turned = stage.clone();
+        turned.projectors[0].rotation = OutputRotation::Deg90;
+        refused(&turned, &[("A", hits)], "is rotated");
+        let mut domed = stage.clone();
+        let dome = crate::stage::DomeSync {
+            enabled: true,
+            ..Default::default()
+        };
+        domed.dome_sync = Some(Arc::new(Mutex::new(dome)));
+        refused(&domed, &[("A", hits)], "the dome is on");
+        let mut blended = stage.clone();
+        let mut blend = crate::stage::EdgeBlendSync::default();
+        blend.config.left.enabled = true;
+        blended.edge_blend_sync = Some(Arc::new(Mutex::new(blend)));
+        refused(&blended, &[("A", hits)], "edge blending is on");
+    }
 
     /// The bug (#51): a rig loaded at rest took its first steps, and with them
     /// every pipeline compile, the first time it was used mid-show. It now

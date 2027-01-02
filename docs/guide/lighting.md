@@ -259,12 +259,15 @@ Where each LED sits:
   front, and ignores depth. LEDs outside that square show its edge, and the
   export says how many.
 - **3D rig lit by a projector** (Source **Projectors**): where the beam lands
-  on it. The projector must be the only one lighting the rig: where beams
-  overlap the light adds up, so there's no single picture. Its STAGE
-  projector must draw no surfaces and not be rotated, so that it shows the
-  master. LEDs outside the beam are left out of the map: they're dark in
-  KOVVBOJ and stay dark on the box. The rig must be running, as it is while
-  an output that carries it is on.
+  on it. Only one projector's beam may reach the rig: where beams overlap
+  the light adds up, so there's no single picture. That projector must
+  show the master: the stage has no surfaces, the projector isn't rotated,
+  and the dome and edge blending are off. LEDs outside the beam are left
+  out of the map: they're dark in KOVVBOJ and stay dark on the box. If
+  every LED on a universe is outside the beam, the export refuses: the box
+  wouldn't send that universe at all, and its controller would fall back
+  to its own preset. The rig must be running, as it is while an output
+  that carries it is on.
 
 The export also says what a box won't show:
 

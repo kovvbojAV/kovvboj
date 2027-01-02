@@ -34,6 +34,10 @@ struct Point {
     universe: u16,
     channel: u16,
     order: String,
+    /// A rig LED off its projector's beam: kovvboj sends it black, which a
+    /// map can't say. It takes its channels from earlier LEDs, as kovvboj's
+    /// does, then is left out.
+    dark: bool,
 }
 
 /// A profile's colour order as a map writes it ("GRB", "RGBW"), or `None`
@@ -200,6 +204,7 @@ pub fn ledmap(
                 universe,
                 channel,
                 order: order.clone(),
+                dark: false,
             });
         }
     }
@@ -237,6 +242,7 @@ pub fn ledmap(
                 universe: l.universe,
                 channel: l.channel.max(1),
                 order: l.order,
+                dark: false,
             });
         }
     }
@@ -287,6 +293,31 @@ pub fn ledmap(
     if overlaps > 0 {
         warnings.push(format!("{overlaps} LED(s) overlapping another's channels: kovvboj and a box light them differently"));
     }
+    // A box sends only the universes its map has LEDs on. One where kovvboj
+    // sends only dark rig LEDs would go unsent, and its controller fall back
+    // to its own preset, lit.
+    let lit: BTreeSet<u16> = points
+        .iter()
+        .filter(|p| !p.dark)
+        .map(|p| p.universe)
+        .collect();
+    let unsent: Vec<String> = points
+        .iter()
+        .filter(|p| p.dark && !lit.contains(&p.universe))
+        .map(|p| p.universe.to_string())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if !unsent.is_empty() {
+        return Err(format!(
+            "'{}': universe(s) {}: every rig LED there is off the projector's beam, so a box \
+             wouldn't send them and their controller would fall back to its own preset. Aim the \
+             projector at them, or patch them off this output",
+            output.name,
+            unsent.join(", ")
+        ));
+    }
+    points.retain(|p| !p.dark);
 
     let universes: BTreeSet<u16> = points.iter().map(|p| p.universe).collect();
     let refuse = |problem: String| Err(format!("'{}': {problem}", output.name));
@@ -489,9 +520,12 @@ fn rig(
         (patch.start_universe, patch.start_channel),
         p.footprint(),
     );
-    if through.is_some_and(|b| b.uv.len() != layout.positions.len()) {
+    // The beam is the running rig's, the layout the file's: one rig, or the
+    // points land on the wrong LEDs.
+    let on_disk: Vec<(String, usize)> = bars.iter().map(|(n, c, _)| (n.clone(), *c)).collect();
+    if through.is_some_and(|b| b.bars != on_disk || b.uv.len() != layout.positions.len()) {
         return Err(format!(
-            "the running 3D rig isn't the model at {}",
+            "the running 3D rig isn't the model at {}: reload it",
             config.model_path
         ));
     }
@@ -505,11 +539,19 @@ fn rig(
         {
             let (probe, pos) = pos;
             let uv = match through {
-                // Off the beam it's dark in kovvboj: left out, dark on a box.
+                // Off the beam it's dark in kovvboj: see `Point::dark`.
                 Some(beam) => match beam.uv[probe] {
                     Some(uv) => uv,
                     None => {
                         dark += 1;
+                        let order = order.clone();
+                        points.push(Point {
+                            uv: [0.0; 2],
+                            universe,
+                            channel,
+                            order,
+                            dark: true,
+                        });
                         continue;
                     }
                 },
@@ -525,6 +567,7 @@ fn rig(
                 universe,
                 channel,
                 order: order.clone(),
+                dark: false,
             });
         }
     }
@@ -532,7 +575,7 @@ fn rig(
         && dark > 0
     {
         warnings.push(format!(
-            "{dark} rig LED(s) outside projector {}'s beam: left out, so dark, as in kovvboj",
+            "{dark} rig LED(s) outside projector {}'s beam: left out of the map, so dark, as in kovvboj",
             beam.projector
         ));
     }
@@ -894,10 +937,20 @@ mod tests {
         let at = |k: usize| {
             (!k.is_multiple_of(3)).then(|| [k as f32 / n as f32, 1.0 - k as f32 / n as f32])
         };
-        let beam = Ok(Beam {
-            projector: "P".into(),
-            uv: (0..n).map(at).collect(),
-        });
+        let bars: Vec<_> = model
+            .layout
+            .fixtures
+            .iter()
+            .map(|f| (f.name.clone(), f.probe_count))
+            .collect();
+        let beam_of = |uv: Vec<Option<[f32; 2]>>| {
+            Ok(Beam {
+                projector: "P".into(),
+                uv,
+                bars: bars.clone(),
+            })
+        };
+        let beam = beam_of((0..n).map(at).collect());
         let made = ledmap(&stage, 0, &Default::default(), Some(&beam)).unwrap();
         assert_eq!(
             made.map.leds.len(),
@@ -941,12 +994,59 @@ mod tests {
             refused.contains("the 3D rig: 2 projectors light it"),
             "{refused}"
         );
-        let short = Ok(Beam {
-            projector: "P".into(),
-            uv: vec![None; n - 1],
-        });
+        let short = beam_of(vec![None; n - 1]);
         let refused = ledmap(&stage, 0, &Default::default(), Some(&short)).unwrap_err();
         assert!(refused.contains("isn't the model"), "{refused}");
+        let other = Ok(Beam {
+            projector: "P".into(),
+            uv: (0..n).map(at).collect(),
+            bars: vec![("LED_X".into(), n)],
+        });
+        let refused = ledmap(&stage, 0, &Default::default(), Some(&other)).unwrap_err();
+        assert!(refused.contains("isn't the model"), "{refused}");
+
+        // A universe whose rig LEDs are all off the beam would go unsent,
+        // its controller falling back to its own preset: refused.
+        let universe_of: Vec<u16> = crate::spatial::patch_rows(&bars, (1, 1), 3)
+            .iter()
+            .flat_map(|r| addresses(r.pixels, r.footprint, r.universe, r.channel))
+            .map(|(u, _)| u)
+            .collect();
+        let last = *universe_of.last().unwrap();
+        let uv = universe_of
+            .iter()
+            .map(|u| (*u != last).then_some([0.5, 0.5]))
+            .collect();
+        let refused = ledmap(&stage, 0, &Default::default(), Some(&beam_of(uv))).unwrap_err();
+        assert!(
+            refused.contains(&format!("universe(s) {last}: every rig LED there")),
+            "{refused}"
+        );
+
+        // A dark rig LED over a segment's takes its channels, as kovvboj's
+        // black does: the segment's LED isn't in the map.
+        stage.lighting_outputs[0].segments = vec![crate::stage::LightingSegment {
+            grid: [1, 1],
+            start_universe: 1,
+            start_channel: 1,
+            ..Default::default()
+        }];
+        let uv = (0..n).map(|k| (k != 0).then_some([0.5, 0.5])).collect();
+        let made = ledmap(&stage, 0, &Default::default(), Some(&beam_of(uv))).unwrap();
+        assert!(
+            !made
+                .map
+                .leds
+                .iter()
+                .any(|l| (l.universe, l.channel) == (1, 1))
+        );
+        assert!(
+            made.warnings
+                .iter()
+                .any(|w| w.contains("on channels another LED takes too")),
+            "{:?}",
+            made.warnings
+        );
     }
     /// A show exported into the folder the LED surface's own map sits in
     /// leaves that map alone: writing over it would move the live LEDs.
