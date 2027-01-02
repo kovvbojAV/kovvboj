@@ -234,10 +234,19 @@ pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
 /// of that name.
 pub fn write(look: &Look, dir: &Path) -> Result<(), String> {
     let at = |ext: &str| dir.join(format!("{}.{ext}", look.name));
-    std::fs::create_dir_all(dir)
-        .and_then(|_| std::fs::copy(&look.shader, at("fs")))
-        .and_then(|_| std::fs::write(at("json"), &look.json))
-        .map_err(|e| format!("{}: {e}", dir.display()))
+    let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
+    std::fs::create_dir_all(dir).map_err(fail)?;
+    // A look exported back into the folder its shader came from is there
+    // already, and copying a file onto itself empties it.
+    if !same_file(&look.shader, &at("fs")) {
+        std::fs::copy(&look.shader, at("fs")).map_err(fail)?;
+    }
+    std::fs::write(at("json"), &look.json).map_err(fail)
+}
+
+/// Whether `a` and `b` are one file: both there, at one canonical path.
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Export the look the UI or the API asked for. With no folder (the API's
@@ -465,5 +474,25 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         assert_eq!(box_name("", ""), "look");
         let long = box_name(&format!("{} x", "a".repeat(63)), "u");
         assert_eq!(long, "a".repeat(63)); // cut at 64, then no space left at the end
+    }
+    /// A look exported into the folder its shader already lives in (looks
+    /// exported, loaded back as layers, exported again) keeps its shader:
+    /// copying a file onto itself empties it.
+    #[test]
+    fn a_look_exported_over_its_own_shader_keeps_it() {
+        let dir = std::env::temp_dir().join(format!("kovvito-self-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("looks")).unwrap();
+        let shader = dir.join("looks/Plasma.fs");
+        std::fs::write(&shader, SHADER).unwrap();
+        let look = Look {
+            name: "Plasma".into(),
+            shader: shader.clone(),
+            json: b"{}".to_vec(),
+            warnings: vec![],
+        };
+        write(&look, &dir.join("looks")).unwrap();
+        assert_eq!(std::fs::read_to_string(&shader).unwrap(), SHADER);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
