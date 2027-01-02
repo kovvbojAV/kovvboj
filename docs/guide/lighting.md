@@ -201,3 +201,32 @@ Two things to check when the colours or positions come out wrong:
   Each packet carries the whole universe, so they blank each other's
   channels. **STAGE → LIGHTING** warns under **Patch overlaps**. Move one
   output to other universes, or put both sets of lights on one output.
+
+## Looks for a kovvito box
+
+A kovvito box plays LEDs on its own, without KOVVBOJ. It can show a
+*look*: one shader layer, with its values and its modulation, rendered on
+the box at 320×180 and timed by the box's clock.
+
+To make one, select an ISF shader layer and click **Export look…** in the
+inspector, next to **Save to library**. Pick a folder. KOVVBOJ writes two
+files, named after the layer: `<name>.fs` (the shader) and `<name>.json`
+(its values and modulation). Upload both on the box's LEDs page. Over MCP,
+`export_look` writes them into the workspace's `kovvito/looks` folder.
+
+The box shows the shader and its modulation, nothing else. After an export,
+a notification lists what the box won't show. For example:
+
+- the layer's effects, its opacity, group and master effects, and the other
+  layers in the mix;
+- **Sync** on the shader's clock: the box runs TIME at the clock's pace
+  times **Speed**;
+- `PHASE_INPUTS`, which run at rate 1 on the box;
+- modulation of the shader clock's **Speed**, **Sync**, **Division** or
+  **Restart**: the box sets Speed once, when it loads the look;
+- modulation of modulation;
+- modulation of colour inputs, which does nothing in KOVVBOJ either.
+
+A free-running LFO on the box follows the clock, so two boxes stay in step.
+The beat comes from the DJ decks (Pro DJ Link) while they play, and
+otherwise from the box's line-in, which also gives the audio bands.

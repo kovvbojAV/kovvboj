@@ -329,6 +329,7 @@ const REACHED: &[(&str, &str)] = &[
     ("RemoveLayer", "PendingRemoval {"),
     ("ConfigureArtNet", "OutputType::ArtNet"),
     ("SaveShow", "save_workspace()"),
+    ("ExportLook", "pending_look_export = Some("),
     ("Record", "remote::set_recording("),
     ("RecordHeadless", "rec_button(ui, &mut hl.recording)"),
     ("ShowView", "self.mode = mode"),
