@@ -20,7 +20,7 @@ pub(crate) fn dimmed(
 /// Resolve the normalized region a segment samples: the referenced surface's
 /// `uv_crop_rect` when `source_surface` is set (and found), otherwise the
 /// segment's own `region`.
-fn segment_region(
+pub(crate) fn segment_region(
     seg: &crate::stage::LightingSegment,
     surfaces: &[crate::stage::KovvbojSurface],
 ) -> [f32; 4] {

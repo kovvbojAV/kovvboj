@@ -230,7 +230,7 @@ impl SpatialRuntime {
 /// split; a longer one runs on into the next a whole pixel at a time, as
 /// `pack_fixtures` writes it. A bar on another port than the one before it
 /// (the model's `port`) starts a fresh universe.
-fn patch_rows(
+pub(crate) fn patch_rows(
     bars: &[(String, usize, Option<String>)],
     start: (u16, u16),
     footprint: usize,

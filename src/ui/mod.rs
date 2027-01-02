@@ -32,6 +32,8 @@ pub const MASTER_DIM: &str = "master_dim";
 // wants one, and it carries its own `webcam` gate.
 #[cfg(feature = "egui")]
 pub mod icons;
+#[cfg(all(feature = "mixer", feature = "egui"))]
+pub(crate) mod kovvito_export;
 #[cfg(feature = "laser")]
 pub mod laser_tab;
 #[cfg(all(feature = "mixer", feature = "egui"))]

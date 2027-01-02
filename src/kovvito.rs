@@ -306,6 +306,494 @@ pub fn export_pending(state: &mut crate::KovvbojAppState, engine: &rustjay_core:
     engine.notify(message, level, std::time::Duration::from_secs(10));
 }
 
+/// `name`, or `name 2`, `name 3`… when `taken` has it: two layers or
+/// outputs of one name must not write one file.
+fn unique(name: String, taken: &mut BTreeSet<String>) -> String {
+    let mut n = 1;
+    let mut out = name.clone();
+    while !taken.insert(out.to_lowercase()) {
+        n += 1;
+        let base: String = name.chars().take(60).collect();
+        out = format!("{} {n}", base.trim_end());
+    }
+    out
+}
+
+/// Write a show folder for kovvito boxes into `dir`: `looks/<name>.fs` and
+/// `.json` for each layer in `looks` (uuids), and `<name>.ledmap.json` for
+/// each lighting output `maps` names (indices into the stage's). No playlist: the box's
+/// playlist format for looks isn't settled. Returns a line per look and map:
+/// what it wrote and what a box won't show, or why it couldn't.
+pub fn write_show(
+    scene: &Scene,
+    maps: Option<(&crate::stage::KovvbojStage, &[usize])>,
+    looks: &[String],
+    base: &Path,
+    dir: &Path,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut taken = BTreeSet::new();
+    for uuid in looks {
+        let made = look(scene, uuid, base).and_then(|mut l| {
+            l.name = unique(l.name, &mut taken);
+            write(&l, &dir.join("looks")).map(|_| l)
+        });
+        lines.push(match made {
+            Ok(l) if l.warnings.is_empty() => format!("looks/{}: written", l.name),
+            Ok(l) => format!(
+                "looks/{}: a box won't show {}",
+                l.name,
+                l.warnings.join("; ")
+            ),
+            Err(e) => format!("look: {e}"),
+        });
+    }
+    #[cfg(feature = "projection")]
+    if let Some((stage, outputs)) = maps {
+        let names: std::collections::HashMap<String, String> = scene
+            .topology
+            .iter()
+            .flat_map(|t| &t.layers)
+            .map(|l| (l.uuid.clone(), l.name.clone()))
+            .collect();
+        let mut taken = BTreeSet::new();
+        for &i in outputs {
+            let made = ledmap(stage, i, &names).and_then(|mut m| {
+                m.name = unique(m.name, &mut taken);
+                let json = serde_json::to_vec_pretty(&m.map).map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(dir)
+                    .and_then(|_| std::fs::write(dir.join(format!("{}.ledmap.json", m.name)), json))
+                    .map_err(|e| format!("{}: {e}", dir.display()))?;
+                Ok(m)
+            });
+            lines.push(match made {
+                Ok(m) => {
+                    let universes: BTreeSet<u16> = m.map.leds.iter().map(|l| l.universe).collect();
+                    let (first, last) = (universes.first(), universes.last());
+                    let span = match (first, last) {
+                        (Some(a), Some(b)) if a != b => format!("universes {a}–{b}"),
+                        _ => format!("universe {}", first.unwrap_or(&0)),
+                    };
+                    let pictures: Vec<&str> = m.pictures.iter().map(String::as_str).collect();
+                    let mut line = format!(
+                        "{}.ledmap.json: {} LEDs, {span}, sampling {}",
+                        m.name,
+                        m.map.leds.len(),
+                        pictures.join(" and ")
+                    );
+                    if !m.warnings.is_empty() {
+                        line += &format!("; a box won't show {}", m.warnings.join("; "));
+                    }
+                    line
+                }
+                Err(e) => format!("map: {e}"),
+            });
+        }
+    }
+    #[cfg(not(feature = "projection"))]
+    let _ = maps;
+    lines
+}
+
+/// A lighting output flattened into the box's `ledmap.json`.
+#[cfg(feature = "projection")]
+#[derive(Debug)]
+pub struct Map {
+    /// `<name>.ledmap.json`: see [`box_name`].
+    pub name: String,
+    pub map: rustjay_ledmap::LedMap,
+    /// The pictures its LEDs sample: "the master", "layer …", "deck A".
+    pub pictures: BTreeSet<String>,
+    /// What kovvboj does with these LEDs that the box won't.
+    pub warnings: Vec<String>,
+}
+
+/// The box's limits on a map (CheremyPixelPusher's `ledmap_summary`).
+#[cfg(feature = "projection")]
+const MAX_LEDS: usize = 20_000;
+#[cfg(feature = "projection")]
+const MAX_UNIVERSES: usize = 64;
+
+/// One LED before it's numbered: where it samples, and its address.
+#[cfg(feature = "projection")]
+struct Point {
+    uv: [f32; 2],
+    universe: u16,
+    channel: u16,
+    order: String,
+}
+
+/// A profile's colour order as a map writes it ("GRB", "RGBW"), or `None`
+/// when it has channels a map can't carry (a dimmer, amber, pan…).
+#[cfg(feature = "projection")]
+fn order_of(profile: &rustjay_lighting::FixtureProfile) -> Option<String> {
+    use rustjay_lighting::ChannelRole as R;
+    profile
+        .channels
+        .iter()
+        .map(|c| match c {
+            R::Red => Some('R'),
+            R::Green => Some('G'),
+            R::Blue => Some('B'),
+            R::White => Some('W'),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The addresses of `count` pixels `footprint` channels wide from
+/// (`universe`, `channel`), as `pack_fixtures` lays them: a pixel that won't
+/// fit moves whole to channel 1 of the next universe.
+#[cfg(feature = "projection")]
+fn addresses(count: usize, footprint: usize, universe: u16, channel: u16) -> Vec<(u16, u16)> {
+    let (mut universe, mut ch) = (universe, channel.max(1) as usize - 1);
+    (0..count)
+        .map(|_| {
+            if ch + footprint > 512 {
+                universe = universe.wrapping_add(1);
+                ch = 0;
+            }
+            ch += footprint;
+            (universe, (ch - footprint + 1) as u16)
+        })
+        .collect()
+}
+
+/// `(col, row)` of each of a `cols`×`rows` tile's pixels in wire order: the
+/// order `demux_tile` reads them in, read off a tile whose pixels are their
+/// own indices.
+#[cfg(feature = "projection")]
+fn scan(cols: u32, rows: u32, order: rustjay_lighting::ScanOrder) -> Vec<(u32, u32)> {
+    let tile: Vec<u8> = (0..cols * rows).flat_map(u32::to_le_bytes).collect();
+    rustjay_lighting::demux_tile(&tile, cols, [0, 0], [cols, rows], order)
+        .into_iter()
+        .map(u32::from_le_bytes)
+        .map(|i| (i % cols, i / cols))
+        .collect()
+}
+
+/// Where `(u, v)` lands in a placement quad `[TL, TR, BR, BL]`, bilinearly,
+/// as rustjay-ledmap's `PointMap` places an LED.
+#[cfg(feature = "projection")]
+fn bilerp(q: &[[f32; 2]; 4], u: f32, v: f32) -> [f32; 2] {
+    [0, 1].map(|a| {
+        let top = q[0][a] + (q[1][a] - q[0][a]) * u;
+        let bottom = q[3][a] + (q[2][a] - q[3][a]) * u;
+        top + (bottom - top) * v
+    })
+}
+
+/// Lighting output `index` as the box's map: every LED it sends, at the point
+/// of the picture it samples in kovvboj and at its own address, numbered in
+/// wiring order (universe, then channel). `names` names layers by uuid.
+#[cfg(feature = "projection")]
+pub fn ledmap(
+    stage: &crate::stage::KovvbojStage,
+    index: usize,
+    names: &std::collections::HashMap<String, String>,
+) -> Result<Map, String> {
+    use crate::stage::OutputType;
+    let output = stage
+        .lighting_outputs
+        .get(index)
+        .ok_or("no such lighting output")?;
+    let sacn = output.output_type == OutputType::Sacn;
+    if !matches!(output.output_type, OutputType::Sacn | OutputType::ArtNet) {
+        return Err(format!("'{}' isn't Art-Net or sACN", output.name));
+    }
+    let profiles = &stage.fixture_profiles;
+    // As kovvboj does: an unknown profile falls back to the first.
+    let profile = |id: &str| profiles.iter().find(|p| p.id == id).or(profiles.first());
+    let layer = |uuid: &str| match names.get(uuid) {
+        Some(name) => format!("layer {name}"),
+        None => format!("layer {uuid}"),
+    };
+    let mut points: Vec<Point> = Vec::new();
+    let mut pictures = BTreeSet::new();
+    let mut warnings = Vec::new();
+
+    for seg in output.segments.iter().filter(|s| s.enabled) {
+        let Some(p) = profile(&seg.profile) else {
+            continue;
+        };
+        let Some(order) = order_of(p) else {
+            warnings.push(format!(
+                "segment {}: its profile {} (a map carries R, G, B and W)",
+                seg.name, p.name
+            ));
+            continue;
+        };
+        pictures.insert(match crate::dmx::segment_channel(seg, &stage.surfaces) {
+            Some(uuid) => layer(uuid),
+            None => "the master".into(),
+        });
+        let [u0, v0, u1, v1] = crate::dmx::segment_region(seg, &stage.surfaces);
+        let [cols, rows] = seg.grid.map(|n| u32::from(n.max(1)));
+        let start = if sacn {
+            seg.start_universe.max(1)
+        } else {
+            seg.start_universe
+        };
+        let cells = scan(cols, rows, seg.scan);
+        let at = addresses(cells.len(), p.footprint(), start, seg.start_channel);
+        for ((col, row), (universe, channel)) in cells.into_iter().zip(at) {
+            // The atlas draws the region into a cols×rows tile: one sample at
+            // each pixel's centre.
+            let t = [
+                (col as f32 + 0.5) / cols as f32,
+                (row as f32 + 0.5) / rows as f32,
+            ];
+            let uv = [u0 + (u1 - u0) * t[0], v0 + (v1 - v0) * t[1]];
+            points.push(Point {
+                uv,
+                universe,
+                channel,
+                order: order.clone(),
+            });
+        }
+    }
+
+    if output.led_map
+        && let Some(led) = &stage.led_surface
+    {
+        let map = rustjay_ledmap::LedMap::load(&led.path)
+            .map_err(|e| format!("the LED surface's map {}: {e:#}", led.path))?;
+        if map.space != rustjay_ledmap::Space::Canvas2d {
+            return Err(format!(
+                "the LED surface's map {} isn't canvas-2d",
+                led.path
+            ));
+        }
+        // Sampled through a tile of the quad's bounding box, clamped to it.
+        let (_, [x0, y0, x1, y1], _) = crate::lighting_out::led_tile(&led.quad, stage.canvas_size);
+        pictures.insert("the master".into());
+        for l in map.leds {
+            let [u, v] = bilerp(&led.quad, l.u.clamp(0.0, 1.0), l.v.clamp(0.0, 1.0));
+            let uv = [u.clamp(x0, x1), v.clamp(y0, y1)];
+            points.push(Point {
+                uv,
+                universe: l.universe,
+                channel: l.channel,
+                order: l.order,
+            });
+        }
+    }
+
+    #[cfg(feature = "spatial")]
+    if output.spatial.is_some() {
+        rig(stage, &mut points, &mut pictures, &mut warnings, &layer)?;
+    }
+
+    // Later sources write over earlier ones, as kovvboj sends them: the LED
+    // map over the segments, the rig over both.
+    let before = points.len();
+    let mut seen = std::collections::HashSet::new();
+    points.reverse();
+    points.retain(|p| seen.insert((p.universe, p.channel)));
+    if points.len() < before {
+        warnings.push(format!(
+            "{} LED(s) on channels another LED takes too",
+            before - points.len()
+        ));
+    }
+    points.sort_by_key(|p| (p.universe, p.channel));
+
+    let universes: BTreeSet<u16> = points.iter().map(|p| p.universe).collect();
+    let refuse = |problem: String| Err(format!("'{}': {problem}", output.name));
+    if points.is_empty() {
+        return refuse("it sends no LEDs".into());
+    }
+    if points.len() > MAX_LEDS {
+        return refuse(format!(
+            "{} LEDs: a box takes at most {MAX_LEDS}",
+            points.len()
+        ));
+    }
+    if universes.len() > MAX_UNIVERSES {
+        return refuse(format!(
+            "{} universes: a box takes at most {MAX_UNIVERSES}",
+            universes.len()
+        ));
+    }
+    if sacn && universes.contains(&0) {
+        return refuse("sACN universe 0: sACN starts at 1".into());
+    }
+    if let Some(p) = points
+        .iter()
+        .find(|p| p.universe > 32767 || !(1..=512).contains(&p.channel))
+    {
+        return refuse(format!(
+            "universe {} channel {}: a box takes universe 0–32767, channel 1–512",
+            p.universe, p.channel
+        ));
+    }
+    if (output.gamma - 1.0).abs() > 1e-3 {
+        warnings.push(format!(
+            "its gamma ({:.1}): a box sends the picture's own values, so set gamma on the controller",
+            output.gamma
+        ));
+    }
+    let trimmed = output
+        .segments
+        .iter()
+        .any(|s| s.color != Default::default())
+        || output
+            .spatial
+            .as_ref()
+            .is_some_and(|r| r.color != Default::default());
+    if trimmed {
+        warnings.push("its colour trims".into());
+    }
+    let [w, h] = stage.canvas_size;
+    if w * 9 != h * 16 {
+        warnings.push(format!("the canvas is {w}×{h}, not 16:9 like a box's 320×180: looks draw wider or narrower there"));
+    }
+    if pictures.len() > 1 {
+        warnings
+            .push("it samples more than one picture; a box shows one look over all of it".into());
+    }
+
+    let leds = points
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| rustjay_ledmap::Led {
+            i: i as u32,
+            u: p.uv[0],
+            v: p.uv[1],
+            w: None,
+            universe: p.universe,
+            channel: p.channel,
+            order: p.order,
+            conf: 1.0,
+        })
+        .collect();
+    let captured = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let map = rustjay_ledmap::LedMap {
+        version: rustjay_ledmap::LEDMAP_VERSION,
+        space: rustjay_ledmap::Space::Canvas2d,
+        source: rustjay_ledmap::Source {
+            tool: format!("kovvboj {} ({})", env!("CARGO_PKG_VERSION"), output.name),
+            captured: captured.to_string(),
+            image_wh: stage.canvas_size,
+        },
+        leds,
+    };
+    Ok(Map {
+        name: box_name(&output.name, "lights"),
+        map,
+        pictures,
+        warnings,
+    })
+}
+
+/// The 3D rig's LEDs, flattened as kovvboj samples them: each pixel reads the
+/// source at `x/16 + ½, ½ − y/16` (world metres, depth ignored), then the
+/// source's crop, clamped to the picture's edge (rustjay-spatial's
+/// `probe.wgsl`, `projected_input`). Patched as kovvboj patches it: from the
+/// first lighting output carrying it, bar after bar (`patch_rows`).
+// ponytail: mirrors the shader's flat front projection by hand; if the engine
+// gives the rig another projection, this has to follow it.
+#[cfg(feature = "spatial")]
+fn rig(
+    stage: &crate::stage::KovvbojStage,
+    points: &mut Vec<Point>,
+    pictures: &mut BTreeSet<String>,
+    warnings: &mut Vec<String>,
+    layer: &dyn Fn(&str) -> String,
+) -> Result<(), String> {
+    use crate::stage::{SpatialSource, SurfaceSource};
+    let config = &stage.spatial;
+    let (picture, crop) = match &config.source {
+        SpatialSource::Master => ("the master".to_string(), [0.0, 0.0, 1.0, 1.0]),
+        SpatialSource::Deck(d) => (
+            format!("deck {}", if *d == 1 { 'B' } else { 'A' }),
+            [0.0, 0.0, 1.0, 1.0],
+        ),
+        SpatialSource::Layer(uuid) => (layer(uuid), [0.0, 0.0, 1.0, 1.0]),
+        SpatialSource::Surface(uuid) => {
+            let s = stage
+                .surfaces
+                .iter()
+                .find(|s| &s.uuid == uuid)
+                .ok_or("the rig's surface is gone")?;
+            let picture = match &s.source {
+                SurfaceSource::Channel(uuid) => layer(uuid),
+                _ => "the master".into(),
+            };
+            (picture, s.uv_crop_rect)
+        }
+        SpatialSource::Projectors => {
+            return Err(
+                "the 3D rig takes the projectors' light, where beams overlap and add up: \
+                        there's no one picture to flatten it to. Set its Source to a picture"
+                    .into(),
+            );
+        }
+    };
+    pictures.insert(picture);
+    let patch = stage
+        .lighting_outputs
+        .iter()
+        .find_map(|o| o.spatial.clone())
+        .unwrap_or_default();
+    let profiles = &stage.fixture_profiles;
+    let Some(p) = profiles
+        .iter()
+        .find(|p| p.id == patch.profile)
+        .or(profiles.first())
+    else {
+        return Ok(());
+    };
+    let Some(order) = order_of(p) else {
+        warnings.push(format!(
+            "the 3D rig: its profile {} (a map carries R, G, B and W)",
+            p.name
+        ));
+        return Ok(());
+    };
+    let model = rustjay_spatial::model::SpatialModel::load(&config.model_path)
+        .map_err(|e| format!("the 3D rig {}: {e:#}", config.model_path))?;
+    let layout = &model.layout;
+    let bars: Vec<_> = layout
+        .fixtures
+        .iter()
+        .map(|f| (f.name.clone(), f.probe_count, f.port.clone()))
+        .collect();
+    let rows = crate::spatial::patch_rows(
+        &bars,
+        (patch.start_universe, patch.start_channel),
+        p.footprint(),
+    );
+    let mut positions = layout.positions.iter();
+    let mut clamped = 0;
+    for row in rows {
+        for ((universe, channel), pos) in
+            addresses(row.pixels, row.footprint, row.universe, row.channel)
+                .into_iter()
+                .zip(positions.by_ref())
+        {
+            let flat = [pos[0] / 16.0 + 0.5, 0.5 - pos[1] / 16.0];
+            let uv = [0, 1].map(|a| crop[a] + (crop[a + 2] - crop[a]) * flat[a]);
+            clamped += usize::from(uv.iter().any(|c| !(0.0..=1.0).contains(c)));
+            let uv = uv.map(|c| c.clamp(0.0, 1.0));
+            points.push(Point {
+                uv,
+                universe,
+                channel,
+                order: order.clone(),
+            });
+        }
+    }
+    if clamped > 0 {
+        warnings.push(format!(
+            "{clamped} rig LED(s) outside the 16 m square the rig samples: they show its edge"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,5 +1004,268 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         write(&look, &dir.join("looks")).unwrap();
         assert_eq!(std::fs::read_to_string(&shader).unwrap(), SHADER);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "projection")]
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kovvito-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// What a picture holds at `uv`, as BGRA: R and G are u and v.
+    #[cfg(feature = "projection")]
+    fn paint(uv: [f32; 2]) -> [u8; 4] {
+        let [u, v] = uv.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+        [0, v, u, 255]
+    }
+
+    /// The bytes an LED shows where it sits in `frame`, by its colour order.
+    #[cfg(feature = "projection")]
+    fn shown(frame: &rustjay_lighting::DmxFrame, led: &rustjay_ledmap::Led) -> [u8; 2] {
+        let data = frame.get(led.universe).expect("a universe the LED is on");
+        let at = |c: char| data[led.channel as usize - 1 + led.order.find(c).unwrap()];
+        [at('R'), at('G')]
+    }
+
+    /// Each exported segment LED, sampled where the map puts it, shows what
+    /// kovvboj's own DMX sends on its channels: same cell, same address, same
+    /// colour order, across a universe boundary and a serpentine scan.
+    #[cfg(feature = "projection")]
+    #[test]
+    fn a_segment_map_sends_what_kovvboj_sends() {
+        use crate::stage::{LightingOutput, LightingSegment, OutputType};
+        use rustjay_lighting::{Corner, ScanOrder};
+        let mut stage = crate::stage::KovvbojStage::new();
+        stage.lighting_outputs.push(LightingOutput {
+            name: "Box B".into(),
+            output_type: OutputType::ArtNet,
+            gamma: 1.0,
+            segments: vec![
+                LightingSegment {
+                    region: [0.5, 0.0, 1.0, 0.5],
+                    grid: [3, 2],
+                    scan: ScanOrder {
+                        start_corner: Corner::TopRight,
+                        serpentine: true,
+                        ..Default::default()
+                    },
+                    profile: "grb".into(),
+                    start_universe: 0,
+                    start_channel: 507,
+                    ..Default::default()
+                },
+                LightingSegment {
+                    grid: [4, 1],
+                    start_universe: 3,
+                    start_channel: 1,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        let output = &stage.lighting_outputs[0];
+
+        // kovvboj: the atlas its sampler draws, each pixel what the picture
+        // holds at that pixel's centre, through its own DMX packing.
+        let layout = crate::dmx::output_atlas_layout(output, &stage.surfaces);
+        let mut atlas = vec![0u8; (layout.size[0] * layout.size[1] * 4) as usize];
+        for (tile, seg) in layout.tiles.iter().zip(&output.segments) {
+            let [u0, v0, u1, v1] = seg.region;
+            for y in 0..tile.size[1] {
+                for x in 0..tile.size[0] {
+                    let t = [
+                        (x as f32 + 0.5) / tile.size[0] as f32,
+                        (y as f32 + 0.5) / tile.size[1] as f32,
+                    ];
+                    let px =
+                        ((tile.offset[1] + y) * layout.size[0] + tile.offset[0] + x) as usize * 4;
+                    atlas[px..px + 4]
+                        .copy_from_slice(&paint([u0 + (u1 - u0) * t[0], v0 + (v1 - v0) * t[1]]));
+                }
+            }
+        }
+        let profiles = &stage.fixture_profiles;
+        let frame =
+            crate::dmx::build_dmx_frame(output, profiles, &atlas, &layout, &[false, false], 1.0);
+
+        let dir = temp("segments");
+        let lines = write_show(
+            &Scene::from_mixer(&rustjay_mixer::Mixer::new(), &Default::default()),
+            Some((&stage, &[0])),
+            &[],
+            Path::new("/"),
+            &dir,
+        );
+        assert!(
+            lines[0].starts_with("Box B.ledmap.json: 10 LEDs, universes 0–3"),
+            "{lines:?}"
+        );
+        // Read back as the box reads it.
+        let map = rustjay_ledmap::LedMap::load(dir.join("Box B.ledmap.json")).unwrap();
+        assert_eq!(map.space, rustjay_ledmap::Space::Canvas2d);
+        assert!(
+            map.leds
+                .windows(2)
+                .all(|w| (w[0].universe, w[0].channel) < (w[1].universe, w[1].channel))
+        );
+        assert!(map.leds.iter().enumerate().all(|(i, l)| l.i == i as u32));
+        let addresses: Vec<(u16, u16)> = map.leds.iter().map(|l| (l.universe, l.channel)).collect();
+        assert_eq!(
+            &addresses[..3],
+            [(0, 507), (0, 510), (1, 1)],
+            "a pixel that won't fit moves whole"
+        );
+        assert_eq!(map.leds[0].order, "GRB");
+        for led in &map.leds {
+            let [r, g, ..] = [paint([led.u, led.v])[2], paint([led.u, led.v])[1]];
+            assert_eq!(
+                shown(&frame, led),
+                [r, g],
+                "LED {} at {:?}",
+                led.i,
+                (led.u, led.v)
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The LED surface's map, placed by its quad, lands where kovvboj's
+    /// `PointMap` samples it through the placement.
+    #[cfg(feature = "projection")]
+    #[test]
+    fn a_placed_led_map_flattens_to_where_kovvboj_samples_it() {
+        let dir = temp("placed");
+        let led = |i: u32, u: f32, v: f32, channel: u16| rustjay_ledmap::Led {
+            i,
+            u,
+            v,
+            w: None,
+            universe: 2,
+            channel,
+            order: "RGB".into(),
+            conf: 1.0,
+        };
+        let original = rustjay_ledmap::LedMap {
+            version: 1,
+            space: rustjay_ledmap::Space::Canvas2d,
+            source: rustjay_ledmap::Source {
+                tool: "test".into(),
+                captured: "0".into(),
+                image_wh: [10, 10],
+            },
+            leds: vec![
+                led(0, 0.0, 0.0, 1),
+                led(1, 0.5, 0.25, 4),
+                led(2, 1.0, 1.0, 7),
+                led(3, 0.3, 0.9, 10),
+            ],
+        };
+        let path = dir.join("strip.ledmap.json");
+        original.save(&path).unwrap();
+        let mut stage = crate::stage::KovvbojStage::new();
+        let quad = [[0.1, 0.2], [0.8, 0.1], [0.9, 0.9], [0.2, 0.7]];
+        stage.led_surface = Some(crate::stage::LedSurface {
+            path: path.to_string_lossy().into(),
+            quad,
+            ..Default::default()
+        });
+        stage.lighting_outputs.push(crate::stage::LightingOutput {
+            segments: vec![],
+            led_map: true,
+            gamma: 1.0,
+            ..Default::default()
+        });
+        let map = ledmap(&stage, 0, &Default::default()).unwrap().map;
+
+        // kovvboj: the tile over the quad's bounds at canvas size, sampled
+        // through the quad; the box: the whole picture, sampled where the map says.
+        let canvas = stage.canvas_size;
+        let (size, [x0, y0, x1, y1], local) = crate::lighting_out::led_tile(&quad, canvas);
+        let picture = |w: u32, h: u32, at: &dyn Fn(f32, f32) -> [f32; 2]| -> Vec<u8> {
+            (0..h)
+                .flat_map(|y| (0..w).map(move |x| (x, y)))
+                .flat_map(|(x, y)| {
+                    paint(at((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32))
+                })
+                .collect()
+        };
+        let tile = picture(size[0], size[1], &|tx, ty| {
+            [x0 + (x1 - x0) * tx, y0 + (y1 - y0) * ty]
+        });
+        let mut kovvboj = rustjay_ledmap::PointMap::from_ledmap(&original);
+        kovvboj.set_placement(Some(local));
+        let sent = kovvboj.sample(&tile, size[0] as usize, size[1] as usize);
+        let whole = picture(canvas[0], canvas[1], &|u, v| [u, v]);
+        let shown_by_box = rustjay_ledmap::PointMap::from_ledmap(&map).sample(
+            &whole,
+            canvas[0] as usize,
+            canvas[1] as usize,
+        );
+        assert_eq!(map.leds.len(), 4);
+        for led in &map.leds {
+            let [a, b] = [shown(&sent, led), shown(&shown_by_box, led)];
+            // A pixel apart at most: kovvboj's tile and the whole canvas round differently.
+            assert!(
+                a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1),
+                "LED {}: {a:?} vs {b:?}",
+                led.i
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The 3D rig flattens as its probes sample, and each pixel sits at the
+    /// address kovvboj packs it to.
+    #[cfg(feature = "spatial")]
+    #[test]
+    fn a_rig_flattens_to_its_front_view_at_its_own_patch() {
+        use crate::stage::{SpatialPatch, SpatialSource};
+        let mut stage = crate::stage::KovvbojStage::new();
+        stage.spatial.model_path =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/led-cube.gltf").into();
+        stage.spatial.source = SpatialSource::Master;
+        stage.lighting_outputs.push(crate::stage::LightingOutput {
+            segments: vec![],
+            spatial: Some(SpatialPatch {
+                start_universe: 1,
+                start_channel: 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let map = ledmap(&stage, 0, &Default::default()).unwrap().map;
+        let model = rustjay_spatial::model::SpatialModel::load(&stage.spatial.model_path).unwrap();
+        let positions = &model.layout.positions;
+        assert_eq!(map.leds.len(), positions.len());
+
+        // kovvboj's packing, each pixel's bytes its index in the model.
+        let bars: Vec<_> = model
+            .layout
+            .fixtures
+            .iter()
+            .map(|f| (f.name.clone(), f.probe_count, f.port.clone()))
+            .collect();
+        let mut frame = rustjay_lighting::DmxFrame::new();
+        let mut first = 0u32;
+        for row in crate::spatial::patch_rows(&bars, (1, 1), 3) {
+            let data: Vec<u8> = (first..first + row.pixels as u32)
+                .flat_map(|k| [k as u8, (k >> 8) as u8, 0])
+                .collect();
+            rustjay_lighting::pack_fixtures(&mut frame, 3, &data, row.universe, row.channel);
+            first += row.pixels as u32;
+        }
+        for led in &map.leds {
+            let data = frame.get(led.universe).unwrap();
+            let c = led.channel as usize - 1;
+            let p = positions[data[c] as usize | (data[c + 1] as usize) << 8];
+            let want = [p[0] / 16.0 + 0.5, 0.5 - p[1] / 16.0].map(|c| c.clamp(0.0, 1.0));
+            assert_eq!([led.u, led.v], want, "LED {}", led.i);
+        }
+
+        stage.spatial.source = SpatialSource::Projectors;
+        let refused = ledmap(&stage, 0, &Default::default()).unwrap_err();
+        assert!(refused.contains("no one picture"), "{refused}");
     }
 }
