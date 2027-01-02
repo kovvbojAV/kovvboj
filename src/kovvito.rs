@@ -78,40 +78,38 @@ pub fn box_name(name: &str, fallback: &str) -> String {
     }
 }
 
-/// The look of layer `uuid` in `scene`. `base` resolves a relative shader
-/// path, as the scene's own load does.
-pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
-    let topology = scene.topology.as_ref().ok_or("the scene has no layers")?;
-    let layer = topology
-        .layers
-        .iter()
-        .find(|l| l.uuid == uuid)
-        .ok_or_else(|| format!("layer {uuid} isn't in the scene"))?;
-    let path = layer
-        .source
-        .path
-        .as_deref()
-        .filter(|_| layer.source.kind == crate::sources::SourceKind::Isf)
-        .ok_or_else(|| {
-            format!(
-                "'{}' isn't an ISF shader layer: only those are looks",
-                layer.name
-            )
-        })?;
-    let shader = crate::scene::resolve(path, base);
-    let fx = rustjay_isf::IsfEffect::from_path(&shader)
-        .map_err(|e| format!("{}: {e:#}", shader.display()))?;
-    let text =
-        std::fs::read_to_string(&shader).map_err(|e| format!("{}: {e}", shader.display()))?;
+/// Effects a box runs after a look's own shader, at most (CheremyPixelPusher
+/// `pixels/src/look.rs`, `MAX_EFFECTS`): it refuses a look with more.
+const MAX_EFFECTS: usize = 8;
+
+/// One shader of a look, the layer's own or an effect's, as a box runs it.
+struct Stage {
+    /// Its ISF source.
+    text: String,
+    /// Its values and modulation, under its own input names.
+    values: BTreeMap<String, f32>,
+    modulation: ModulationEngine,
+    /// What kovvboj does with it that a box won't.
+    warnings: Vec<String>,
+}
+
+/// The shader at `path` with what `scene` sets on it under `prefix`
+/// (`ch_<layer>_`, or `ch_<layer>_fx<slot>_` for an effect): values and
+/// modulation for only the inputs a box sets and modulates, and an ADSR's
+/// gate source with it. Keys starting with one of `others` belong to
+/// another shader, and aren't this one's to warn about.
+fn stage(scene: &Scene, path: &Path, prefix: &str, others: &[String]) -> Result<Stage, String> {
+    let fx = rustjay_isf::IsfEffect::from_path(path)
+        .map_err(|e| format!("{}: {e:#}", path.display()))?;
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
 
     // What the box sets (its state's values) and what it modulates (inputs
-    // with a range): the layer's own keys for anything else, its effects' and
-    // its opacity, would be noise or, worse, land on an input of that name.
+    // with a range): the layer's other keys, its opacity or another shader's,
+    // would be noise or, worse, land on an input of that name.
     let modulated: BTreeSet<String> = fx.parameters().into_iter().map(|p| p.id).collect();
     let mut known: BTreeSet<String> = fx.default_state().values.into_keys().collect();
     known.extend(modulated.iter().cloned());
-    let prefix = format!("ch_{uuid}_");
-    let input = |key: &str| key.strip_prefix(&prefix).map(str::to_owned);
+    let input = |key: &str| key.strip_prefix(prefix).map(str::to_owned);
     let values: BTreeMap<String, f32> = scene
         .params
         .iter()
@@ -120,7 +118,6 @@ pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
 
     let mut warnings = Vec::new();
     let mut unmodulated = BTreeSet::new();
-    let effect_keys: Vec<String> = layer.fx.iter().map(|f| format!("fx{}_", f.uuid)).collect();
     let mut m = ModulationEngine::default();
     let sources = &scene.modulation.sources;
     // The clock's own controls: the box sets Speed once, when it loads the
@@ -142,7 +139,7 @@ pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
                 .iter()
                 .filter(|a| sources.iter().any(|s| s.uuid == a.source_id));
             m.assignments.insert(name, live.cloned().collect());
-        } else if !effect_keys.iter().any(|f| name.starts_with(f.as_str())) {
+        } else if !others.iter().any(|f| name.starts_with(f.as_str())) {
             unmodulated.insert(name);
         }
     }
@@ -171,12 +168,6 @@ pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
         .cloned()
         .collect();
 
-    if !layer.fx.is_empty() {
-        warnings.push(format!("its {} effect(s)", layer.fx.len()));
-    }
-    if layer.opacity < 1.0 {
-        warnings.push(format!("its opacity ({:.0}%)", layer.opacity * 100.0));
-    }
     // Colour inputs: the engine never applies a component's modulation at
     // this rev, in kovvboj or on a box; said so, as it looks like it should.
     let colour = |name: &str| {
@@ -215,8 +206,75 @@ pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
     if text.contains("PHASE_INPUTS") {
         warnings.push("PHASE_INPUTS rates (the box runs them at 1)".into());
     }
-    if !fx.isf.imported.is_empty() || shader.with_extension("vs").exists() {
+    if !fx.isf.imported.is_empty() || path.with_extension("vs").exists() {
         warnings.push("files beside the shader (IMPORTED images, a .vs)".into());
+    }
+    Ok(Stage {
+        text,
+        values,
+        modulation: m,
+        warnings,
+    })
+}
+
+/// The look of layer `uuid` in `scene`: its shader and, as a box runs them
+/// after it, its enabled effects, each its own shader, values and
+/// modulation. `base` resolves a relative shader path, as the scene's own
+/// load does.
+pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
+    let topology = scene.topology.as_ref().ok_or("the scene has no layers")?;
+    let layer = topology
+        .layers
+        .iter()
+        .find(|l| l.uuid == uuid)
+        .ok_or_else(|| format!("layer {uuid} isn't in the scene"))?;
+    let path = layer
+        .source
+        .path
+        .as_deref()
+        .filter(|_| layer.source.kind == crate::sources::SourceKind::Isf)
+        .ok_or_else(|| {
+            format!(
+                "'{}' isn't an ISF shader layer: only those are looks",
+                layer.name
+            )
+        })?;
+    let shader = crate::scene::resolve(path, base);
+    let slot = |f: &crate::scene::FxDesc| format!("fx{}_", f.uuid);
+    let effect_keys: Vec<String> = layer.fx.iter().map(slot).collect();
+    let own = stage(scene, &shader, &format!("ch_{uuid}_"), &effect_keys)?;
+    let mut warnings = own.warnings;
+
+    /// One of a look's effects, as `<name>.json` carries it.
+    #[derive(serde::Serialize)]
+    struct Effect {
+        shader: String,
+        values: BTreeMap<String, f32>,
+        modulation: ModulationEngine,
+    }
+    // Disabled ones aren't drawn in kovvboj either.
+    let mut effects = Vec::new();
+    for f in layer.fx.iter().filter(|f| f.enabled) {
+        if effects.len() == MAX_EFFECTS {
+            warnings.push(format!(
+                "its effects after the first {MAX_EFFECTS} (a box takes {MAX_EFFECTS})"
+            ));
+            break;
+        }
+        let path = crate::scene::resolve(&f.path, base);
+        let s = stage(scene, &path, &format!("ch_{uuid}_{}", slot(f)), &[])
+            .map_err(|e| format!("'{}': effect {e}", layer.name))?;
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        warnings.extend(s.warnings.iter().map(|w| format!("effect {name}: {w}")));
+        effects.push(Effect {
+            shader: s.text,
+            values: s.values,
+            modulation: s.modulation,
+        });
+    }
+
+    if layer.opacity < 1.0 {
+        warnings.push(format!("its opacity ({:.0}%)", layer.opacity * 100.0));
     }
     // The groups it's in, innermost first; at most one step a group, so a
     // broken file's parent loop can't hang the export.
@@ -252,14 +310,18 @@ pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
 
     // Written straight from the structs, not through `serde_json::Value`,
     // which widens each f32 (0.1 would read 0.10000000149011612).
+    // No "effects" without any: a box from before effects reads the same.
     #[derive(serde::Serialize)]
     struct File<'a> {
         values: &'a BTreeMap<String, f32>,
         modulation: &'a ModulationEngine,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        effects: &'a Vec<Effect>,
     }
     let file = File {
-        values: &values,
-        modulation: &m,
+        values: &own.values,
+        modulation: &own.modulation,
+        effects: &effects,
     };
     let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
     let size = std::fs::metadata(&shader).map_err(|e| e.to_string())?.len();
@@ -448,6 +510,12 @@ mod tests {
 void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormCoord, centre); }
 "#;
 
+    const EFFECT: &str = r#"/*{"INPUTS": [
+        {"NAME": "inputImage", "TYPE": "image"},
+        {"NAME": "amount", "TYPE": "float", "DEFAULT": 1.0}]}*/
+void main() { vec4 c = IMG_THIS_PIXEL(inputImage); gl_FragColor = vec4(mix(c.rgb, 1.0 - c.rgb, amount), c.a); }
+"#;
+
     fn lfo(uuid: &str) -> serde_json::Value {
         serde_json::json!({"uuid": uuid, "source": {"LFO": {"waveform": "Sine", "frequency": 0.25,
             "phase": 0.0, "amplitude": 1.0, "bipolar": false, "tempo_sync": false, "division": 2,
@@ -483,9 +551,11 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         std::fs::create_dir_all(&dir).unwrap();
         let shader = dir.join("fire.fs");
         std::fs::write(&shader, SHADER).unwrap();
+        let invert = dir.join("invert.fs");
+        std::fs::write(&invert, EFFECT).unwrap();
         let effect = FxDesc {
             uuid: "F".into(),
-            path: "blur.fs".into(),
+            path: invert.clone(),
             enabled: true,
         };
         let mut scene = Scene::from_mixer(&rustjay_mixer::Mixer::new(), &Default::default());
@@ -558,6 +628,13 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         struct Saved {
             values: HashMap<String, f32>,
             modulation: serde_json::Value,
+            effects: Option<Vec<Effect>>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Effect {
+            shader: String,
+            values: HashMap<String, f32>,
+            modulation: serde_json::Value,
         }
         let saved: Saved =
             serde_json::from_slice(&std::fs::read(out.join("Fire _ Ice.json")).unwrap()).unwrap();
@@ -598,9 +675,28 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         );
         assert!(modulated.iter().all(|k| ids.iter().any(|id| id == k)));
 
+        // Its effect, as the box runs it after the shader: its source, its
+        // own values and its own modulation, from the effect's keys.
+        let [effect] = saved.effects.unwrap().try_into().ok().expect("one effect");
+        assert_eq!(effect.shader, EFFECT);
+        assert!(rustjay_isf::IsfEffect::from_path(&invert).is_ok());
+        assert_eq!(effect.values, HashMap::from([("amount".to_string(), 0.3)]));
+        let m: ModulationEngine = serde_json::from_value(effect.modulation).unwrap();
+        let sources: Vec<&str> = m.sources.iter().map(|s| s.uuid.as_str()).collect();
+        assert_eq!(
+            (
+                m.assignments.keys().map(String::as_str).collect::<Vec<_>>(),
+                sources
+            ),
+            (vec!["amount"], vec!["spare"])
+        );
+
         let warned = look.warnings.join("\n");
+        assert!(
+            !warned.contains("effect(s)"),
+            "a layer's effects are carried now:\n{warned}"
+        );
         for said in [
-            "its 1 effect(s)",
             "its opacity (50%)",
             "modulation on tint, a colour input, which does nothing in kovvboj either",
             "modulation of its modulation",
@@ -614,6 +710,27 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         assert!(
             !warned.contains("fxF"),
             "the effect's own modulation is the effect's warning"
+        );
+
+        // A disabled effect isn't drawn in kovvboj either; a box takes eight.
+        let layer = &mut scene.topology.as_mut().unwrap().layers[0];
+        layer.fx = (0..10)
+            .map(|i| FxDesc {
+                uuid: format!("E{i}"),
+                path: invert.clone(),
+                enabled: i != 0,
+            })
+            .collect();
+        let capped = super::look(&scene, "L", Path::new("/nowhere")).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&capped.json).unwrap();
+        assert_eq!(json["effects"].as_array().unwrap().len(), MAX_EFFECTS);
+        assert!(
+            capped
+                .warnings
+                .iter()
+                .any(|w| w.contains("after the first 8")),
+            "{:?}",
+            capped.warnings
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
