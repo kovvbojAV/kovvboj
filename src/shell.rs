@@ -956,6 +956,7 @@ impl KovvbojShell {
                                 import_dialog(&pending_workspace, &busy, ui.ctx());
                                 ui.close();
                             }
+                            crate::ui::kovvito_export::menu_item(ui);
                         }
 
                         ui.separator();
@@ -1395,15 +1396,13 @@ impl KovvbojShell {
             }
         }
 
-        if self.show_sequencer {
-            let mut open = true;
-            egui::Window::new("Sequencer")
-                .open(&mut open)
-                .default_width(420.0)
-                .vscroll(true)
-                .show(&ctx, |ui| tab(&mut self.sequencer, ui, app_state, engine));
-            self.show_sequencer = open;
-        }
+        egui::Window::new("Sequencer")
+            .open(&mut self.show_sequencer)
+            .default_width(420.0)
+            .vscroll(true)
+            .show(&ctx, |ui| tab(&mut self.sequencer, ui, app_state, engine));
+        #[cfg(feature = "mixer")]
+        crate::ui::kovvito_export::window(&ctx, app_state);
     }
 
     /// A deck column's heading, with the one verb a deck has of its own.

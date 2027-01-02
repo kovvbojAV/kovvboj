@@ -230,3 +230,49 @@ a notification lists what the box won't show. For example:
 A free-running LFO on the box follows the clock, so two boxes stay in step.
 The beat comes from the DJ decks (Pro DJ Link) while they play, and
 otherwise from the box's line-in, which also gives the audio bands.
+
+### A whole show: File → Export for kovvito…
+
+The window lists your shader layers and your lighting outputs. Untick what
+you don't want, click **Export…** and pick a folder. It writes:
+
+- `looks/<name>.fs` and `looks/<name>.json` for each look;
+- `<output>.ledmap.json` for each lighting output: one map per box, since
+  each box drives one LED controller.
+
+A map lists every LED the output sends, in wiring order, at its own universe
+and channel, and at the point of the picture it shows in KOVVBOJ. So the
+same controller setup works from KOVVBOJ and from the box, and the box
+shows what KOVVBOJ's preview shows. A map's universes belong to its
+output's protocol (Art-Net or sACN), and the map doesn't say which: set the
+box to the same protocol (`LED_PROTOCOL`). For sACN, tick **Multicast** in
+WLED's E1.31 settings: the box multicasts each universe. Upload the map on
+the box's LEDs page.
+Two boxes can share one look: each box's map covers its own part of the
+picture.
+
+Where each LED sits:
+
+- **Segments:** the centre of each cell of the grid.
+- **LED surface:** its map, moved by the corner handles.
+- **3D rig:** seen from the front. The rig samples a 16 m square facing
+  front, and ignores depth. LEDs outside that square show its edge, and the
+  export says how many.
+
+An output can't be exported if its rig's **Source** is **Projectors**. Where
+beams overlap the light adds up, so there's no single picture. Pick a
+picture as the Source instead.
+
+The export also says what a box won't show:
+
+- gamma that differs from the box's. A box applies one gamma, `LED_GAMMA`
+  (2.2, KOVVBOJ's default, unless set), to every LED. KOVVBOJ applies the
+  output's gamma to segments and the rig, and none to the LED map. So set
+  `LED_GAMMA` to match, and keep WLED's own realtime gamma off;
+- the output's brightness and gain trims;
+- white on RGBW LEDs that isn't KOVVBOJ's default: a box takes all of the
+  white out of R, G and B (**MinSubtract** at 100 %), as KOVVBOJ does by
+  default;
+- a canvas that isn't 16:9: the box draws at 320×180;
+- an output that samples more than one picture, such as the master and a
+  layer: a box shows one look across all of it.
