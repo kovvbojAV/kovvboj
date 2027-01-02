@@ -34,6 +34,8 @@ pub const MASTER_DIM: &str = "master_dim";
 pub mod icons;
 #[cfg(feature = "laser")]
 pub mod laser_tab;
+#[cfg(all(feature = "mixer", feature = "egui"))]
+mod layer_save;
 #[cfg(feature = "webcam")]
 pub mod ledmap_tab;
 #[cfg(feature = "laser")]
@@ -1743,40 +1745,9 @@ mod egui_impl {
         ui.label(egui::RichText::new(&heading).strong());
         ui.separator();
 
-        // Save the whole layer — source, chain, mix settings and every
-        // parameter value — into the library, to be dropped into any scene.
-        #[cfg(feature = "mixer")]
+        // Save the layer to the library, or export it as a kovvito look.
         if let crate::Selection::Layer { layer } | crate::Selection::Source { layer } = &selection {
-            let layer = layer.clone();
-            let name = {
-                let mixer = state.mixer.lock().unwrap_or_else(|e| e.into_inner());
-                mixer
-                    .channels
-                    .iter()
-                    .find(|c| c.uuid == layer)
-                    .map(|c| c.name.clone())
-            };
-            if let Some(name) = name {
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(egui::Button::new("Save to library"))
-                        .on_hover_text("Keep this layer, chain and all, to reuse later")
-                        .clicked()
-                    {
-                        state.pending_layer_save = Some((layer.clone(), name.clone()));
-                    }
-                    let known = state.saved_layers.iter().any(|s| s.name == name);
-                    if known {
-                        ui.label(
-                            egui::RichText::new("saved")
-                                .size(10.0)
-                                .color(rustjay_gui::egui_theme::colors::ink_4()),
-                        )
-                        .on_hover_text("A saved layer of this name will be replaced");
-                    }
-                });
-                ui.separator();
-            }
+            crate::ui::layer_save::row(ui, state, layer);
         }
 
         // A device layer can be re-pointed while it runs: servers and senders

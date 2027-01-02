@@ -1,0 +1,469 @@
+//! Shows for kovvito boxes: the LED players in CheremyPixelPusher (its SPEC.md
+//! §6, rows Looks and Mapping).
+//!
+//! A look is one ISF layer as a box renders it: `<name>.fs`, the layer's
+//! shader as is, and `<name>.json`, `{"values", "modulation"}` keyed by the
+//! shader's own input names. The box renders it with this engine rev's
+//! `IsfEffect` and `ModulationEngine` on its own clock, at 320×180, and never
+//! links this crate. What the box can't carry is named in the look's warnings,
+//! not dropped quietly.
+
+use crate::scene::Scene;
+use rustjay_core::EffectPlugin;
+use rustjay_core::modulation::{ModulationEngine, ModulationSource};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// The most a box takes in one look file (`PUT /api/looks/<file>`).
+const MAX_FILE: u64 = 1 << 20;
+
+/// A layer made into a look, ready to write.
+#[derive(Debug)]
+pub struct Look {
+    /// The file name the box takes: see [`box_name`].
+    pub name: String,
+    /// The layer's shader, copied as is.
+    pub shader: PathBuf,
+    /// `<name>.json`.
+    pub json: Vec<u8>,
+    /// What kovvboj does with this layer that the box won't.
+    pub warnings: Vec<String>,
+}
+
+/// A name the box takes for a look's files: ASCII letters, digits, space, `_`
+/// and `-`, 1–64 of them, no space at either end (its `look_file_name`).
+pub fn box_name(name: &str, fallback: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        let c = if c.is_ascii_alphanumeric() || " _-".contains(c) {
+            c
+        } else {
+            '_'
+        };
+        if !(c == '_' && out.ends_with('_')) {
+            out.push(c);
+        }
+    }
+    let out: String = out.trim_matches([' ', '_']).chars().take(64).collect();
+    match out.trim_end() {
+        "" => box_name(fallback, "look"),
+        out => out.to_string(),
+    }
+}
+
+/// The look of layer `uuid` in `scene`. `base` resolves a relative shader
+/// path, as the scene's own load does.
+pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
+    let topology = scene.topology.as_ref().ok_or("the scene has no layers")?;
+    let layer = topology
+        .layers
+        .iter()
+        .find(|l| l.uuid == uuid)
+        .ok_or_else(|| format!("layer {uuid} isn't in the scene"))?;
+    let path = layer
+        .source
+        .path
+        .as_deref()
+        .filter(|_| layer.source.kind == crate::sources::SourceKind::Isf)
+        .ok_or_else(|| {
+            format!(
+                "'{}' isn't an ISF shader layer: only those are looks",
+                layer.name
+            )
+        })?;
+    let shader = crate::scene::resolve(path, base);
+    let fx = rustjay_isf::IsfEffect::from_path(&shader)
+        .map_err(|e| format!("{}: {e:#}", shader.display()))?;
+    let text =
+        std::fs::read_to_string(&shader).map_err(|e| format!("{}: {e}", shader.display()))?;
+
+    // What the box sets (its state's values) and what it modulates (inputs
+    // with a range): the layer's own keys for anything else, its effects' and
+    // its opacity, would be noise or, worse, land on an input of that name.
+    let modulated: BTreeSet<String> = fx.parameters().into_iter().map(|p| p.id).collect();
+    let mut known: BTreeSet<String> = fx.default_state().values.into_keys().collect();
+    known.extend(modulated.iter().cloned());
+    let prefix = format!("ch_{uuid}_");
+    let input = |key: &str| key.strip_prefix(&prefix).map(str::to_owned);
+    let values: BTreeMap<String, f32> = scene
+        .params
+        .iter()
+        .filter_map(|(k, v)| input(k).filter(|k| known.contains(k)).map(|k| (k, *v)))
+        .collect();
+
+    let mut warnings = Vec::new();
+    let mut unmodulated = BTreeSet::new();
+    let effect_keys: Vec<String> = layer.fx.iter().map(|f| format!("fx{}_", f.uuid)).collect();
+    let mut m = ModulationEngine::default();
+    let sources = &scene.modulation.sources;
+    for (key, list) in &scene.modulation.assignments {
+        let Some(name) = input(key) else { continue };
+        if modulated.contains(&name) {
+            let live = list
+                .iter()
+                .filter(|a| sources.iter().any(|s| s.uuid == a.source_id));
+            m.assignments.insert(name, live.cloned().collect());
+        } else if !effect_keys.iter().any(|f| name.starts_with(f.as_str())) {
+            unmodulated.insert(name);
+        }
+    }
+    // An ADSR opens on another source's gate: that one comes too.
+    let mut used: BTreeSet<String> = m
+        .assignments
+        .values()
+        .flatten()
+        .map(|a| a.source_id.clone())
+        .collect();
+    let mut todo: Vec<String> = used.iter().cloned().collect();
+    while let Some(id) = todo.pop() {
+        if let Some(s) = sources.iter().find(|s| s.uuid == id)
+            && let ModulationSource::ADSR {
+                gate_source: Some(gate),
+                ..
+            } = &s.source
+            && used.insert(gate.clone())
+        {
+            todo.push(gate.clone());
+        }
+    }
+    m.sources = sources
+        .iter()
+        .filter(|s| used.contains(&s.uuid))
+        .cloned()
+        .collect();
+
+    if !layer.fx.is_empty() {
+        warnings.push(format!("its {} effect(s)", layer.fx.len()));
+    }
+    if layer.opacity < 1.0 {
+        warnings.push(format!("its opacity ({:.0}%)", layer.opacity * 100.0));
+    }
+    for name in &unmodulated {
+        warnings.push(format!(
+            "modulation on {name} (the box modulates number and point inputs)"
+        ));
+    }
+    let on_sources = scene.modulation.assignments.keys().filter(|k| {
+        k.strip_prefix("mod:")
+            .and_then(|k| k.split_once(':'))
+            .is_some_and(|(id, _)| used.contains(id))
+    });
+    if on_sources.count() > 0 {
+        warnings.push("modulation of its modulation".into());
+    }
+    if values
+        .get(rustjay_isf::effect::TIME_SYNC)
+        .is_some_and(|v| *v >= 0.5)
+    {
+        warnings.push("tempo-synced TIME (the box runs TIME on its clock × Speed)".into());
+    }
+    if text.contains("PHASE_INPUTS") {
+        warnings.push("PHASE_INPUTS rates (the box runs them at 1)".into());
+    }
+    let images = fx
+        .isf
+        .inputs
+        .iter()
+        .filter(|i| matches!(i.ty, rustjay_isf::isf::InputType::Image));
+    for i in images {
+        warnings.push(format!("image input {} (the box gives it none)", i.name));
+    }
+    if !fx.isf.imported.is_empty() || shader.with_extension("vs").exists() {
+        warnings.push("files beside the shader (IMPORTED images, a .vs)".into());
+    }
+    // The groups it's in, innermost first; at most one step a group, so a
+    // broken file's parent loop can't hang the export.
+    let mut groups: Vec<&str> = Vec::new();
+    let mut group = topology
+        .groups
+        .iter()
+        .find(|g| g.members.iter().any(|m| m == uuid));
+    for _ in 0..topology.groups.len() {
+        let Some(g) = group else { break };
+        if !g.fx.is_empty() {
+            groups.push(&g.name);
+        }
+        group = g
+            .parent
+            .as_ref()
+            .and_then(|p| topology.groups.iter().find(|g| g.uuid == *p));
+    }
+    if !groups.is_empty() {
+        warnings.push(format!("group effects ({})", groups.join(", ")));
+    }
+    if !topology.master_fx.is_empty() {
+        warnings.push(format!("{} master effect(s)", topology.master_fx.len()));
+    }
+    let others = topology
+        .layers
+        .iter()
+        .filter(|l| l.uuid != uuid && !l.mute)
+        .count();
+    if others > 0 {
+        warnings.push(format!("the mix ({others} other layer(s) show with it)"));
+    }
+
+    // Written straight from the structs, not through `serde_json::Value`,
+    // which widens each f32 (0.1 would read 0.10000000149011612).
+    #[derive(serde::Serialize)]
+    struct File<'a> {
+        values: &'a BTreeMap<String, f32>,
+        modulation: &'a ModulationEngine,
+    }
+    let file = File {
+        values: &values,
+        modulation: &m,
+    };
+    let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+    let size = std::fs::metadata(&shader).map_err(|e| e.to_string())?.len();
+    if size > MAX_FILE || json.len() as u64 > MAX_FILE {
+        return Err(format!(
+            "'{}': a box takes look files of at most 1 MB",
+            layer.name
+        ));
+    }
+    Ok(Look {
+        name: box_name(&layer.name, uuid),
+        shader,
+        json,
+        warnings,
+    })
+}
+
+/// Write `look` into `dir` as `<name>.fs` and `<name>.json`, replacing a look
+/// of that name.
+pub fn write(look: &Look, dir: &Path) -> Result<(), String> {
+    let at = |ext: &str| dir.join(format!("{}.{ext}", look.name));
+    std::fs::create_dir_all(dir)
+        .and_then(|_| std::fs::copy(&look.shader, at("fs")))
+        .and_then(|_| std::fs::write(at("json"), &look.json))
+        .map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// Export the look the UI or the API asked for. With no folder (the API's
+/// way), it goes in the set's `kovvito/looks`: an API caller doesn't choose
+/// where this process writes.
+pub fn export_pending(state: &mut crate::KovvbojAppState, engine: &rustjay_core::EngineState) {
+    let Some((uuid, dir)) = state.pending_look_export.take() else {
+        return;
+    };
+    let dir = dir.unwrap_or_else(|| state.workspace.dir.join("kovvito").join("looks"));
+    let scene = {
+        let mixer = state.mixer.lock().unwrap_or_else(|e| e.into_inner());
+        state.scene_snapshot_if_ready(&mixer)
+    };
+    let done = scene
+        .ok_or_else(|| "the scene isn't ready yet".to_string())
+        .and_then(|scene| look(&scene, &uuid, &crate::scene::topology_base()))
+        .and_then(|look| write(&look, &dir).map(|_| look));
+    use rustjay_core::NotificationLevel::{Error, Success, Warning};
+    let (message, level) = match done {
+        Ok(look) if look.warnings.is_empty() => (
+            format!("Exported look '{}' to {}", look.name, dir.display()),
+            Success,
+        ),
+        Ok(look) => {
+            let message = format!(
+                "Exported look '{}' to {}. A box won't show {}",
+                look.name,
+                dir.display(),
+                look.warnings.join("; ")
+            );
+            (message, Warning)
+        }
+        Err(e) => (format!("Could not export the look: {e}"), Error),
+    };
+    log::info!("[kovvito] {message}");
+    engine.notify(message, level, std::time::Duration::from_secs(10));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{FxDesc, GroupDesc, LayerDesc, Topology};
+    use std::collections::HashMap;
+
+    const SHADER: &str = r#"/*{"INPUTS": [
+        {"NAME": "level", "TYPE": "float", "DEFAULT": 0.5},
+        {"NAME": "centre", "TYPE": "point2D", "DEFAULT": [0.5, 0.5]},
+        {"NAME": "tint", "TYPE": "color", "DEFAULT": [1.0, 0.0, 0.0, 1.0]}]}*/
+void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormCoord, centre); }
+"#;
+
+    fn lfo(uuid: &str) -> serde_json::Value {
+        serde_json::json!({"uuid": uuid, "source": {"LFO": {"waveform": "Sine", "frequency": 0.25,
+            "phase": 0.0, "amplitude": 1.0, "bipolar": false, "tempo_sync": false, "division": 2,
+            "phase_offset_degrees": 0.0, "enabled": true}}})
+    }
+
+    fn layer(uuid: &str, path: &Path, fx: Vec<FxDesc>) -> LayerDesc {
+        LayerDesc {
+            uuid: uuid.into(),
+            name: "Fire / Ice".into(),
+            source: crate::sources::SourceEntry {
+                id: "fire".into(),
+                name: "fire".into(),
+                kind: crate::sources::SourceKind::Isf,
+                path: Some(path.to_path_buf()),
+                device_index: 0,
+                text: None,
+            },
+            opacity: 0.5,
+            blend_mode: Default::default(),
+            solo: false,
+            mute: false,
+            fx,
+        }
+    }
+
+    /// Export a layer, then read it back as the box does: `IsfEffect::from_path`
+    /// for the shader, its `{values, modulation}` with `ModulationEngine` by serde.
+    #[test]
+    fn a_look_reads_back_as_the_box_reads_it() {
+        let dir = std::env::temp_dir().join(format!("kovvito-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let shader = dir.join("fire.fs");
+        std::fs::write(&shader, SHADER).unwrap();
+        let effect = FxDesc {
+            uuid: "F".into(),
+            path: "blur.fs".into(),
+            enabled: true,
+        };
+        let mut scene = Scene::from_mixer(&rustjay_mixer::Mixer::new(), &Default::default());
+        scene.topology = Some(Topology {
+            layers: vec![
+                layer("L", &shader, vec![effect.clone()]),
+                layer("O", &shader, vec![]),
+            ],
+            groups: vec![GroupDesc {
+                uuid: "G".into(),
+                name: "Bus".into(),
+                members: vec!["L".into()],
+                parent: None,
+                opacity: 1.0,
+                blend_mode: Default::default(),
+                solo: false,
+                mute: false,
+                collapsed: false,
+                fx: vec![effect],
+            }],
+            ..Default::default()
+        });
+        let params = [
+            ("level", 0.7),
+            ("centre_x", 0.25),
+            ("centre_y", 0.75),
+            ("tint_r", 0.1),
+            ("tint_g", 0.2),
+            ("tint_b", 0.3),
+            ("tint_a", 1.0),
+            ("time_speed", 2.0),
+            ("time_sync", 1.0),
+            ("opacity", 0.5),
+            ("fxF_amount", 0.3),
+        ];
+        scene.params = params
+            .iter()
+            .map(|(k, v)| (format!("ch_L_{k}"), *v))
+            .collect();
+        scene.params.insert("ch_O_level".into(), 0.9);
+        let to = |id: &str, component: Option<usize>| serde_json::json!([{"source_id": id, "amount": 0.5, "component": component}]);
+        scene.modulation = serde_json::from_value(serde_json::json!({"format": 1,
+            "sources": [lfo("lfo"), lfo("gate"),
+                {"uuid": "env", "source": {"ADSR": {"gate_source": "gate", "attack": 0.01,
+                    "decay": 0.1, "sustain": 0.5, "release": 0.2}}},
+                lfo("spare")],
+            "assignments": {
+                "ch_L_level": to("lfo", None),
+                "ch_L_centre_x": [{"source_id": "env", "amount": 1.0, "component": null},
+                                  {"source_id": "gone", "amount": 1.0, "component": null}],
+                "ch_L_tint": to("spare", Some(0)),
+                "ch_L_fxF_amount": to("spare", None),
+                "ch_O_level": to("spare", None),
+                "mod:lfo:frequency": to("spare", None)}}))
+        .unwrap();
+
+        let look = look(&scene, "L", Path::new("/nowhere")).unwrap();
+        let out = dir.join("out");
+        write(&look, &out).unwrap();
+        assert_eq!(look.name, "Fire _ Ice");
+
+        // The shader, byte for byte, loads as the box loads it.
+        assert_eq!(
+            std::fs::read_to_string(out.join("Fire _ Ice.fs")).unwrap(),
+            SHADER
+        );
+        let fx = rustjay_isf::IsfEffect::from_path(&out.join("Fire _ Ice.fs")).unwrap();
+        #[derive(serde::Deserialize)]
+        struct Saved {
+            values: HashMap<String, f32>,
+            modulation: serde_json::Value,
+        }
+        let saved: Saved =
+            serde_json::from_slice(&std::fs::read(out.join("Fire _ Ice.json")).unwrap()).unwrap();
+
+        // Every value is the layer's, under the shader's own name, and lands
+        // on a key the box's state has; the effect's and the mixer's don't come.
+        let want: HashMap<String, f32> = params[..9]
+            .iter()
+            .map(|(k, v)| (k.to_string(), *v))
+            .collect();
+        assert_eq!(saved.values, want);
+        let mut state = fx.default_state();
+        let ids: Vec<String> = fx.parameters().into_iter().map(|p| p.id).collect();
+        assert!(
+            saved
+                .values
+                .keys()
+                .all(|k| state.values.contains_key(k) || ids.contains(k))
+        );
+        state.values.extend(saved.values);
+
+        // The modulation is ModulationEngine's own format 1, whole through a
+        // round trip: what the inputs use and the gate the envelope opens on.
+        assert_eq!(saved.modulation["format"], 1);
+        let m: ModulationEngine = serde_json::from_value(saved.modulation.clone()).unwrap();
+        let again: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(again, saved.modulation);
+        let sources: Vec<&str> = m.sources.iter().map(|s| s.uuid.as_str()).collect();
+        assert_eq!(sources, ["lfo", "gate", "env"]);
+        let mut modulated: Vec<&str> = m.assignments.keys().map(String::as_str).collect();
+        modulated.sort();
+        assert_eq!(modulated, ["centre_x", "level"]);
+        assert_eq!(
+            m.assignments["centre_x"].len(),
+            1,
+            "the gone source's entry is left out"
+        );
+        assert!(modulated.iter().all(|k| ids.iter().any(|id| id == k)));
+
+        let warned = look.warnings.join("\n");
+        for said in [
+            "its 1 effect(s)",
+            "its opacity (50%)",
+            "modulation on tint ",
+            "modulation of its modulation",
+            "tempo-synced TIME",
+            "group effects (Bus)",
+            "the mix (1 other layer(s)",
+        ] {
+            assert!(warned.contains(said), "no {said:?} in\n{warned}");
+        }
+        assert!(
+            !warned.contains("fxF"),
+            "the effect's own modulation is the effect's warning"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn names_are_ones_the_box_takes() {
+        assert_eq!(box_name("Fire / Ice: v2!", "u"), "Fire _ Ice_ v2");
+        assert_eq!(box_name("  ☆☆  ", "a1b2"), "a1b2");
+        assert_eq!(box_name("", ""), "look");
+        let long = box_name(&format!("{} x", "a".repeat(63)), "u");
+        assert_eq!(long, "a".repeat(63)); // cut at 64, then no space left at the end
+    }
+}

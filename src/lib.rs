@@ -262,6 +262,8 @@ pub use lighting_out::{LedMapKey, LedMapSend, led_map_key};
 use lighting_out::{build_dmx_sender, sample_led_map, without_universes};
 #[cfg(feature = "mixer")]
 mod deck_clear;
+#[cfg(feature = "mixer")]
+pub mod kovvito;
 pub mod thumbs;
 #[cfg(feature = "mixer")]
 mod undo;
@@ -591,6 +593,10 @@ pub struct KovvbojAppState {
     #[serde(skip)]
     #[cfg(feature = "mixer")]
     pub pending_layer_save: Option<(String, String)>,
+    /// A layer to export as a kovvito look, and the folder (`None`: the set's).
+    #[serde(skip)]
+    #[cfg(feature = "mixer")]
+    pub pending_look_export: Option<(String, Option<std::path::PathBuf>)>,
     /// Master chains saved to the library.
     #[serde(skip)]
     #[cfg(feature = "mixer")]
@@ -1002,6 +1008,8 @@ impl Default for KovvbojAppState {
             saved_layers: Vec::new(),
             #[cfg(feature = "mixer")]
             pending_layer_save: None,
+            #[cfg(feature = "mixer")]
+            pending_look_export: None,
             #[cfg(feature = "mixer")]
             saved_chains: Vec::new(),
             #[cfg(feature = "mixer")]
@@ -3489,6 +3497,7 @@ impl EffectPlugin for KovvbojRootPlugin {
                     ),
                 }
             }
+            crate::kovvito::export_pending(state, engine);
 
             let pending_effects: Vec<PendingEffect> = std::mem::take(&mut state.pending_effects);
             let mut mixer_guard = (!pending_effects.is_empty())

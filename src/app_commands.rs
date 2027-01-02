@@ -61,6 +61,10 @@ pub fn apply(state: &mut KovvbojAppState, command: AppCommand) -> Result<(), Str
         }
         AppCommand::ConfigureArtNet { config } => configure_artnet(state, config)?,
         AppCommand::SaveShow => state.pending_api_save = true,
+        #[cfg(feature = "mixer")]
+        AppCommand::ExportLook { layer } => {
+            state.pending_look_export = Some((find_layer(state, &layer)?, None));
+        }
         AppCommand::Record { on } => state.remote.record = Some(on),
         #[cfg(feature = "projection")]
         AppCommand::RecordHeadless { output, on } => {

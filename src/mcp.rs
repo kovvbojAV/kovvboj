@@ -281,6 +281,20 @@ impl KovvbojMcp {
         .await
     }
 
+    #[tool(
+        description = "Export an ISF layer as a kovvito look (<name>.fs + <name>.json) into the set's kovvito/looks folder; KOVVBOJ's notification says what a box won't show"
+    )]
+    async fn export_look(&self, Parameters(request): Parameters<LayerRequest>) -> CallToolResult {
+        let layer = request.layer.clone();
+        self.accepted(
+            AppCommand::ExportLook {
+                layer: request.layer,
+            },
+            format!("Export layer '{layer}' as a kovvito look"),
+        )
+        .await
+    }
+
     #[tool(description = "Set a live parameter base value by canonical id or hierarchical path")]
     async fn set_parameter(
         &self,
@@ -379,6 +393,7 @@ mod tests {
             "add_effect",
             "configure_artnet",
             "save_show",
+            "export_look",
         ] {
             assert!(
                 names.iter().any(|name| name == expected),

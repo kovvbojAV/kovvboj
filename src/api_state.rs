@@ -51,6 +51,12 @@ pub enum AppCommand {
         config: ArtNetConfig,
     },
     SaveShow,
+    /// Export an ISF layer as a kovvito look into the set's `kovvito/looks`.
+    #[cfg(feature = "mixer")]
+    ExportLook {
+        /// Layer id or exact name.
+        layer: String,
+    },
     /// Start or stop recording the main output, as the top-bar REC does.
     Record {
         on: bool,
