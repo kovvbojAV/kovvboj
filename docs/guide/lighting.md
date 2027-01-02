@@ -258,10 +258,16 @@ Where each LED sits:
 - **3D rig:** seen from the front. The rig samples a 16 m square facing
   front, and ignores depth. LEDs outside that square show its edge, and the
   export says how many.
-
-An output can't be exported if its rig's **Source** is **Projectors**. Where
-beams overlap the light adds up, so there's no single picture. Pick a
-picture as the Source instead.
+- **3D rig lit by a projector** (Source **Projectors**): where the beam lands
+  on it. Only one projector's beam may reach the rig: where beams overlap
+  the light adds up, so there's no single picture. That projector must
+  show the master: the stage has no surfaces, the projector isn't rotated,
+  and the dome and edge blending are off. LEDs outside the beam are left
+  out of the map: they're dark in KOVVBOJ and stay dark on the box. If
+  every LED on a universe is outside the beam, the export refuses: the box
+  wouldn't send that universe at all, and its controller would fall back
+  to its own preset. The rig must be running, as it is while an output
+  that carries it is on.
 
 The export also says what a box won't show:
 
