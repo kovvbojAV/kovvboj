@@ -96,9 +96,21 @@ pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
     let effect_keys: Vec<String> = layer.fx.iter().map(|f| format!("fx{}_", f.uuid)).collect();
     let mut m = ModulationEngine::default();
     let sources = &scene.modulation.sources;
+    // The clock's own controls: the box sets Speed once, when it loads the
+    // look, and never reads the others (CheremyPixelPusher pixels/src/look.rs).
+    use rustjay_isf::effect::{TIME_DIV, TIME_RESET, TIME_SPEED, TIME_SYNC};
+    let clock = [
+        (TIME_SPEED, "Speed"),
+        (TIME_SYNC, "Sync"),
+        (TIME_DIV, "Division"),
+        (TIME_RESET, "Restart"),
+    ];
+    let mut clock_modulated = Vec::new();
     for (key, list) in &scene.modulation.assignments {
         let Some(name) = input(key) else { continue };
-        if modulated.contains(&name) {
+        if let Some((_, label)) = clock.iter().find(|(id, _)| *id == name) {
+            clock_modulated.push(*label);
+        } else if modulated.contains(&name) {
             let live = list
                 .iter()
                 .filter(|a| sources.iter().any(|s| s.uuid == a.source_id));
@@ -141,6 +153,13 @@ pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
     for name in &unmodulated {
         warnings.push(format!(
             "modulation on {name} (the box modulates number and point inputs)"
+        ));
+    }
+    if !clock_modulated.is_empty() {
+        clock_modulated.sort();
+        warnings.push(format!(
+            "modulation on its clock's {} (the box sets Speed once, when it loads the look)",
+            clock_modulated.join(", ")
         ));
     }
     let on_sources = scene.modulation.assignments.keys().filter(|k| {
@@ -388,6 +407,7 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
                 "ch_L_centre_x": [{"source_id": "env", "amount": 1.0, "component": null},
                                   {"source_id": "gone", "amount": 1.0, "component": null}],
                 "ch_L_tint": to("spare", Some(0)),
+                "ch_L_time_speed": to("spare", None),
                 "ch_L_fxF_amount": to("spare", None),
                 "ch_O_level": to("spare", None),
                 "mod:lfo:frequency": to("spare", None)}}))
@@ -455,6 +475,7 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
             "modulation on tint ",
             "modulation of its modulation",
             "tempo-synced TIME",
+            "modulation on its clock's Speed",
             "group effects (Bus)",
             "the mix (1 other layer(s)",
         ] {
