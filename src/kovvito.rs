@@ -360,9 +360,19 @@ pub fn write_show(
         for &i in outputs {
             let made = ledmap(stage, i, &names).and_then(|mut m| {
                 m.name = unique(m.name, &mut taken);
+                let path = dir.join(format!("{}.ledmap.json", m.name));
+                // The LED surface's own map: writing over it would move the
+                // live LEDs and lose the calibration.
+                let own = stage.led_surface.as_ref().map(|l| Path::new(&l.path));
+                if own.is_some_and(|own| same_file(own, &path)) {
+                    return Err(format!(
+                        "{}: that's the LED surface's own map: export to another folder",
+                        path.display()
+                    ));
+                }
                 let json = serde_json::to_vec_pretty(&m.map).map_err(|e| e.to_string())?;
                 std::fs::create_dir_all(dir)
-                    .and_then(|_| std::fs::write(dir.join(format!("{}.ledmap.json", m.name)), json))
+                    .and_then(|_| std::fs::write(&path, json))
                     .map_err(|e| format!("{}: {e}", dir.display()))?;
                 Ok(m)
             });
@@ -371,8 +381,8 @@ pub fn write_show(
                     let universes: BTreeSet<u16> = m.map.leds.iter().map(|l| l.universe).collect();
                     let (first, last) = (universes.first(), universes.last());
                     let span = match (first, last) {
-                        (Some(a), Some(b)) if a != b => format!("universes {a}–{b}"),
-                        _ => format!("universe {}", first.unwrap_or(&0)),
+                        (Some(a), Some(b)) if a != b => format!("{} universes {a}–{b}", m.protocol),
+                        _ => format!("{} universe {}", m.protocol, first.unwrap_or(&0)),
                     };
                     let pictures: Vec<&str> = m.pictures.iter().map(String::as_str).collect();
                     let mut line = format!(
@@ -404,6 +414,9 @@ pub struct Map {
     pub map: rustjay_ledmap::LedMap,
     /// The pictures its LEDs sample: "the master", "layer …", "deck A".
     pub pictures: BTreeSet<String>,
+    /// "Art-Net" or "sACN": its universes are that protocol's, so the box
+    /// has to send it too (the map doesn't say).
+    pub protocol: &'static str,
     /// What kovvboj does with these LEDs that the box won't.
     pub warnings: Vec<String>,
 }
@@ -438,7 +451,22 @@ fn order_of(profile: &rustjay_lighting::FixtureProfile) -> Option<String> {
             R::White => Some('W'),
             _ => None,
         })
-        .collect()
+        .collect::<Option<String>>()
+        .filter(|order| !order.is_empty())
+}
+
+/// What a box's `PointMap` does with a white channel: adds `min(r,g,b)` and
+/// leaves R, G and B. kovvboj does that only at Min 100 %; its default takes
+/// the white out of them.
+#[cfg(feature = "projection")]
+fn white_as_the_box(color: &rustjay_lighting::SegmentColor) -> bool {
+    color.white == rustjay_lighting::WhiteMode::Min { amount: 1.0 }
+}
+
+/// Whether a segment's or the rig's brightness or gain trims its colours.
+#[cfg(feature = "projection")]
+fn trimmed(color: &rustjay_lighting::SegmentColor) -> bool {
+    color.brightness != 1.0 || color.gain != [1.0; 3]
 }
 
 /// The addresses of `count` pixels `footprint` channels wide from
@@ -511,6 +539,20 @@ pub fn ledmap(
     let mut points: Vec<Point> = Vec::new();
     let mut pictures = BTreeSet::new();
     let mut warnings = Vec::new();
+    // Sources whose RGBW white a box makes differently.
+    let mut white: Vec<String> = Vec::new();
+
+    // Refused before a cell is built: a 4096×4096 grid is 16 M of them.
+    let enabled = output.segments.iter().filter(|s| s.enabled);
+    let cells: u64 = enabled
+        .map(|s| s.grid.map(|n| u64::from(n.max(1))).iter().product::<u64>())
+        .sum();
+    if cells > MAX_LEDS as u64 {
+        return Err(format!(
+            "'{}': {cells} segment LEDs: a box takes at most {MAX_LEDS}",
+            output.name
+        ));
+    }
 
     for seg in output.segments.iter().filter(|s| s.enabled) {
         let Some(p) = profile(&seg.profile) else {
@@ -523,6 +565,9 @@ pub fn ledmap(
             ));
             continue;
         };
+        if order.contains('W') && !white_as_the_box(&seg.color) {
+            white.push(format!("segment {}", seg.name));
+        }
         pictures.insert(match crate::dmx::segment_channel(seg, &stage.surfaces) {
             Some(uuid) => layer(uuid),
             None => "the master".into(),
@@ -553,6 +598,9 @@ pub fn ledmap(
         }
     }
 
+    // Segments and the rig go out through the output's gamma, the LED map raw.
+    let through_gamma = !points.is_empty() || output.spatial.is_some();
+    let mut raw = false;
     if output.led_map
         && let Some(led) = &stage.led_surface
     {
@@ -567,13 +615,21 @@ pub fn ledmap(
         // Sampled through a tile of the quad's bounding box, clamped to it.
         let (_, [x0, y0, x1, y1], _) = crate::lighting_out::led_tile(&led.quad, stage.canvas_size);
         pictures.insert("the master".into());
-        for l in map.leds {
-            let [u, v] = bilerp(&led.quad, l.u.clamp(0.0, 1.0), l.v.clamp(0.0, 1.0));
+        // As PointMap loads it: an LED with no R, G, B or W sends nothing,
+        // channel 0 is 1, and u,v go through the quad, then the tile's clamp.
+        let lit = map.leds.into_iter().filter(|l| {
+            l.order
+                .chars()
+                .any(|c| "RGBW".contains(c.to_ascii_uppercase()))
+        });
+        for l in lit {
+            let [u, v] = bilerp(&led.quad, l.u, l.v);
             let uv = [u.clamp(x0, x1), v.clamp(y0, y1)];
+            raw = true;
             points.push(Point {
                 uv,
                 universe: l.universe,
-                channel: l.channel,
+                channel: l.channel.max(1),
                 order: l.order,
             });
         }
@@ -581,7 +637,14 @@ pub fn ledmap(
 
     #[cfg(feature = "spatial")]
     if output.spatial.is_some() {
-        rig(stage, &mut points, &mut pictures, &mut warnings, &layer)?;
+        rig(
+            stage,
+            &mut points,
+            &mut pictures,
+            &mut warnings,
+            &mut white,
+            &layer,
+        )?;
     }
 
     // Later sources write over earlier ones, as kovvboj sends them: the LED
@@ -597,6 +660,24 @@ pub fn ledmap(
         ));
     }
     points.sort_by_key(|p| (p.universe, p.channel));
+    // Channels an LED writes that the next one starts inside: kovvboj's later
+    // source wins them, a box's later address does.
+    let width = |p: &Point| {
+        p.order
+            .chars()
+            .filter(|c| "RGBW".contains(c.to_ascii_uppercase()))
+            .count()
+    };
+    let overlaps = points
+        .windows(2)
+        .filter(|w| {
+            w[0].universe == w[1].universe
+                && usize::from(w[0].channel) + width(&w[0]) > usize::from(w[1].channel)
+        })
+        .count();
+    if overlaps > 0 {
+        warnings.push(format!("{overlaps} LED(s) overlapping another's channels: kovvboj and a box light them differently"));
+    }
 
     let universes: BTreeSet<u16> = points.iter().map(|p| p.universe).collect();
     let refuse = |problem: String| Err(format!("'{}': {problem}", output.name));
@@ -627,22 +708,37 @@ pub fn ledmap(
             p.universe, p.channel
         ));
     }
-    if (output.gamma - 1.0).abs() > 1e-3 {
-        warnings.push(format!(
-            "its gamma ({:.1}): a box sends the picture's own values, so set gamma on the controller",
-            output.gamma
-        ));
+    if through_gamma && (output.gamma - 1.0).abs() > 1e-3 {
+        warnings.push(if raw {
+            format!(
+                "its gamma ({:.1}) on the segments and rig, which the LED map doesn't get: \
+                 no one controller gamma matches both",
+                output.gamma
+            )
+        } else {
+            format!(
+                "its gamma ({:.1}): a box sends the picture's own values, so for both to match \
+                 set this output's gamma to 1.0 and correct on the controller",
+                output.gamma
+            )
+        });
     }
-    let trimmed = output
+    let trims = output
         .segments
         .iter()
-        .any(|s| s.color != Default::default())
-        || output
-            .spatial
-            .as_ref()
-            .is_some_and(|r| r.color != Default::default());
-    if trimmed {
-        warnings.push("its colour trims".into());
+        .filter(|s| s.enabled)
+        .any(|s| trimmed(&s.color))
+        || output.spatial.as_ref().is_some_and(|r| trimmed(&r.color));
+    if trims {
+        warnings.push("its brightness and gain trims".into());
+    }
+    if !white.is_empty() {
+        warnings.push(format!(
+            "its RGBW white ({}): kovvboj takes the white out of R, G and B, a box adds \
+             W = min(R, G, B) and leaves them, so whites come out brighter and draw more current. \
+             Set their white to Min at 100 % for both to match",
+            white.join(", ")
+        ));
     }
     let [w, h] = stage.canvas_size;
     if w * 9 != h * 16 {
@@ -684,6 +780,7 @@ pub fn ledmap(
         name: box_name(&output.name, "lights"),
         map,
         pictures,
+        protocol: if sacn { "sACN" } else { "Art-Net" },
         warnings,
     })
 }
@@ -701,6 +798,7 @@ fn rig(
     points: &mut Vec<Point>,
     pictures: &mut BTreeSet<String>,
     warnings: &mut Vec<String>,
+    white: &mut Vec<String>,
     layer: &dyn Fn(&str) -> String,
 ) -> Result<(), String> {
     use crate::stage::{SpatialSource, SurfaceSource};
@@ -753,6 +851,9 @@ fn rig(
         ));
         return Ok(());
     };
+    if order.contains('W') && !white_as_the_box(&patch.color) {
+        white.push("the 3D rig".into());
+    }
     let model = rustjay_spatial::model::SpatialModel::load(&config.model_path)
         .map_err(|e| format!("the 3D rig {}: {e:#}", config.model_path))?;
     let layout = &model.layout;
@@ -1014,30 +1115,59 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         dir
     }
 
-    /// What a picture holds at `uv`, as BGRA: R and G are u and v.
+    /// What a picture holds at `uv`, as BGRA: R and G are u and v, B a
+    /// constant, so an RGBW LED's white (the least of the three) varies.
     #[cfg(feature = "projection")]
     fn paint(uv: [f32; 2]) -> [u8; 4] {
         let [u, v] = uv.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-        [0, v, u, 255]
+        [200, v, u, 255]
     }
 
-    /// The bytes an LED shows where it sits in `frame`, by its colour order.
+    /// A `w`×`h` picture, each pixel what [`paint`] holds at its centre.
     #[cfg(feature = "projection")]
-    fn shown(frame: &rustjay_lighting::DmxFrame, led: &rustjay_ledmap::Led) -> [u8; 2] {
-        let data = frame.get(led.universe).expect("a universe the LED is on");
-        let at = |c: char| data[led.channel as usize - 1 + led.order.find(c).unwrap()];
-        [at('R'), at('G')]
+    fn picture(w: u32, h: u32, at: &dyn Fn(f32, f32) -> [f32; 2]) -> Vec<u8> {
+        (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .flat_map(|(x, y)| paint(at((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32)))
+            .collect()
     }
 
-    /// Each exported segment LED, sampled where the map puts it, shows what
-    /// kovvboj's own DMX sends on its channels: same cell, same address, same
-    /// colour order, across a universe boundary and a serpentine scan.
+    /// The bytes an LED's channels carry in `frame`.
+    #[cfg(feature = "projection")]
+    fn shown(frame: &rustjay_lighting::DmxFrame, led: &rustjay_ledmap::Led) -> Vec<u8> {
+        let data = frame.get(led.universe).expect("a universe the LED is on");
+        let first = led.channel as usize - 1;
+        data[first..first + led.order.len()].to_vec()
+    }
+
+    /// Within a step of rounding: kovvboj samples cell centres, a box the
+    /// nearest pixel of its picture.
+    #[cfg(feature = "projection")]
+    fn close(a: &[u8], b: &[u8]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 1)
+    }
+
+    /// What a box sends for each exported segment LED (its own `PointMap`
+    /// over the picture) is what kovvboj's own DMX sends on those channels:
+    /// same cell, address and colour order, white included, across a
+    /// universe boundary and a serpentine scan.
     #[cfg(feature = "projection")]
     #[test]
     fn a_segment_map_sends_what_kovvboj_sends() {
         use crate::stage::{LightingOutput, LightingSegment, OutputType};
-        use rustjay_lighting::{Corner, ScanOrder};
+        use rustjay_lighting::{Corner, ScanOrder, SegmentColor, WhiteMode};
         let mut stage = crate::stage::KovvbojStage::new();
+        let rgbw = |white| LightingSegment {
+            grid: [4, 1],
+            profile: "rgbw".into(),
+            start_universe: 3,
+            start_channel: 1,
+            color: SegmentColor {
+                white,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         stage.lighting_outputs.push(LightingOutput {
             name: "Box B".into(),
             output_type: OutputType::ArtNet,
@@ -1056,12 +1186,7 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
                     start_channel: 507,
                     ..Default::default()
                 },
-                LightingSegment {
-                    grid: [4, 1],
-                    start_universe: 3,
-                    start_channel: 1,
-                    ..Default::default()
-                },
+                rgbw(WhiteMode::Min { amount: 1.0 }),
             ],
             ..Default::default()
         });
@@ -1087,22 +1212,18 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
             }
         }
         let profiles = &stage.fixture_profiles;
-        let frame =
+        let sent =
             crate::dmx::build_dmx_frame(output, profiles, &atlas, &layout, &[false, false], 1.0);
 
         let dir = temp("segments");
-        let lines = write_show(
-            &Scene::from_mixer(&rustjay_mixer::Mixer::new(), &Default::default()),
-            Some((&stage, &[0])),
-            &[],
-            Path::new("/"),
-            &dir,
-        );
+        let scene = Scene::from_mixer(&rustjay_mixer::Mixer::new(), &Default::default());
+        let lines = write_show(&scene, Some((&stage, &[0])), &[], Path::new("/"), &dir);
         assert!(
-            lines[0].starts_with("Box B.ledmap.json: 10 LEDs, universes 0–3"),
+            lines[0].starts_with("Box B.ledmap.json: 10 LEDs, Art-Net universes 0–3"),
             "{lines:?}"
         );
-        // Read back as the box reads it.
+        assert!(!lines[0].contains("a box won't show"), "{lines:?}");
+        // Read back as the box reads it, and sampled by the box's PointMap.
         let map = rustjay_ledmap::LedMap::load(dir.join("Box B.ledmap.json")).unwrap();
         assert_eq!(map.space, rustjay_ledmap::Space::Canvas2d);
         assert!(
@@ -1117,17 +1238,33 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
             [(0, 507), (0, 510), (1, 1)],
             "a pixel that won't fit moves whole"
         );
-        assert_eq!(map.leds[0].order, "GRB");
+        assert_eq!(
+            (map.leds[0].order.as_str(), map.leds[9].order.as_str()),
+            ("GRB", "RGBW")
+        );
+        let [w, h] = [1280, 720];
+        let by_box = rustjay_ledmap::PointMap::from_ledmap(&map).sample(
+            &picture(w, h, &|u, v| [u, v]),
+            w as usize,
+            h as usize,
+        );
         for led in &map.leds {
-            let [r, g, ..] = [paint([led.u, led.v])[2], paint([led.u, led.v])[1]];
-            assert_eq!(
-                shown(&frame, led),
-                [r, g],
-                "LED {} at {:?}",
+            let (a, b) = (shown(&sent, led), shown(&by_box, led));
+            assert!(
+                close(&a, &b),
+                "LED {} {}: kovvboj {a:?}, box {b:?}",
                 led.i,
-                (led.u, led.v)
+                led.order
             );
         }
+
+        // kovvboj's default white takes it out of R, G and B; a box doesn't.
+        stage.lighting_outputs[0].segments[1] = rgbw(WhiteMode::default());
+        let warned = ledmap(&stage, 0, &Default::default())
+            .unwrap()
+            .warnings
+            .join("\n");
+        assert!(warned.contains("RGBW white (segment Segment)"), "{warned}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1160,6 +1297,12 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
                 led(1, 0.5, 0.25, 4),
                 led(2, 1.0, 1.0, 7),
                 led(3, 0.3, 0.9, 10),
+                // Past the map's edge: kovvboj places it through the quad, then clamps.
+                led(4, 1.3, 0.5, 13),
+                rustjay_ledmap::Led {
+                    order: "X".into(),
+                    ..led(5, 0.5, 0.5, 16)
+                },
             ],
         };
         let path = dir.join("strip.ledmap.json");
@@ -1183,14 +1326,6 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         // through the quad; the box: the whole picture, sampled where the map says.
         let canvas = stage.canvas_size;
         let (size, [x0, y0, x1, y1], local) = crate::lighting_out::led_tile(&quad, canvas);
-        let picture = |w: u32, h: u32, at: &dyn Fn(f32, f32) -> [f32; 2]| -> Vec<u8> {
-            (0..h)
-                .flat_map(|y| (0..w).map(move |x| (x, y)))
-                .flat_map(|(x, y)| {
-                    paint(at((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32))
-                })
-                .collect()
-        };
         let tile = picture(size[0], size[1], &|tx, ty| {
             [x0 + (x1 - x0) * tx, y0 + (y1 - y0) * ty]
         });
@@ -1198,20 +1333,19 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         kovvboj.set_placement(Some(local));
         let sent = kovvboj.sample(&tile, size[0] as usize, size[1] as usize);
         let whole = picture(canvas[0], canvas[1], &|u, v| [u, v]);
-        let shown_by_box = rustjay_ledmap::PointMap::from_ledmap(&map).sample(
+        let by_box = rustjay_ledmap::PointMap::from_ledmap(&map).sample(
             &whole,
             canvas[0] as usize,
             canvas[1] as usize,
         );
-        assert_eq!(map.leds.len(), 4);
+        assert_eq!(
+            map.leds.len(),
+            5,
+            "the LED with no colour letters sends nothing"
+        );
         for led in &map.leds {
-            let [a, b] = [shown(&sent, led), shown(&shown_by_box, led)];
-            // A pixel apart at most: kovvboj's tile and the whole canvas round differently.
-            assert!(
-                a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1),
-                "LED {}: {a:?} vs {b:?}",
-                led.i
-            );
+            let (a, b) = (shown(&sent, led), shown(&by_box, led));
+            assert!(close(&a, &b), "LED {}: kovvboj {a:?}, box {b:?}", led.i);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1267,5 +1401,64 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         stage.spatial.source = SpatialSource::Projectors;
         let refused = ledmap(&stage, 0, &Default::default()).unwrap_err();
         assert!(refused.contains("no one picture"), "{refused}");
+    }
+    /// A show exported into the folder the LED surface's own map sits in
+    /// leaves that map alone: writing over it would move the live LEDs.
+    #[cfg(feature = "projection")]
+    #[test]
+    fn a_map_never_replaces_the_led_surfaces_own() {
+        let dir = temp("own-map");
+        let map = dir.join("Lighting.ledmap.json");
+        let original = rustjay_ledmap::LedMap {
+            version: 1,
+            space: rustjay_ledmap::Space::Canvas2d,
+            source: rustjay_ledmap::Source {
+                tool: "calibration".into(),
+                captured: "0".into(),
+                image_wh: [10, 10],
+            },
+            leds: vec![rustjay_ledmap::Led {
+                i: 0,
+                u: 0.0,
+                v: 0.0,
+                w: None,
+                universe: 1,
+                channel: 1,
+                order: "RGB".into(),
+                conf: 1.0,
+            }],
+        };
+        original.save(&map).unwrap();
+        let before = std::fs::read(&map).unwrap();
+        let mut stage = crate::stage::KovvbojStage::new();
+        stage.led_surface = Some(crate::stage::LedSurface {
+            path: map.to_string_lossy().into(),
+            quad: [[0.5, 0.5], [1.0, 0.5], [1.0, 1.0], [0.5, 1.0]],
+            ..Default::default()
+        });
+        stage.lighting_outputs.push(crate::stage::LightingOutput {
+            segments: vec![],
+            led_map: true,
+            ..Default::default()
+        });
+        let scene = Scene::from_mixer(&rustjay_mixer::Mixer::new(), &Default::default());
+        let lines = write_show(&scene, Some((&stage, &[0])), &[], Path::new("/"), &dir);
+        assert_eq!(std::fs::read(&map).unwrap(), before, "{lines:?}");
+        assert!(lines[0].contains("LED surface's own map"), "{lines:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn two_of_one_name_write_two_files() {
+        let mut taken = BTreeSet::new();
+        let names: Vec<String> = ["Box", "box", "Box 2", "Box"]
+            .map(|n| unique(n.into(), &mut taken))
+            .into();
+        assert_eq!(names, ["Box", "box 2", "Box 2 2", "Box 3"]);
+        let long = unique("a".repeat(64), &mut taken);
+        assert_eq!(
+            unique("a".repeat(64), &mut taken),
+            format!("{} 2", "a".repeat(60))
+        );
+        assert_eq!(long.len(), 64);
     }
 }

@@ -127,11 +127,14 @@ fn body(ui: &mut egui::Ui, state: &mut KovvbojAppState, w: &mut Window) {
                 let maps = Some((&state.stage, picked.as_slice()));
                 #[cfg(not(feature = "projection"))]
                 let maps = None;
-                crate::kovvito::write_show(&scene, maps, &looks, &base, &dir)
+                let mut lines = crate::kovvito::write_show(&scene, maps, &looks, &base, &dir);
+                lines.insert(0, format!("Exported to {}", dir.display()));
+                lines
             }
-            None => vec!["The scene isn't ready yet: try again in a moment".into()],
+            None => vec![
+                "The scene isn't ready yet, so nothing was written: try again in a moment".into(),
+            ],
         };
-        w.report.insert(0, format!("Exported to {}", dir.display()));
         for line in &w.report {
             log::info!("[kovvito] {line}");
         }

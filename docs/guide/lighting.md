@@ -243,7 +243,9 @@ you don't want, click **Export…** and pick a folder. It writes:
 A map lists every LED the output sends, in wiring order, at its own universe
 and channel, and at the point of the picture it shows in KOVVBOJ. So the
 same controller setup works from KOVVBOJ and from the box, and the box
-shows what KOVVBOJ's preview shows. Upload the map on the box's LEDs page.
+shows what KOVVBOJ's preview shows. A map's universes belong to its
+output's protocol (Art-Net or sACN), and the map doesn't say which: set the
+box to the same protocol (`LED_PROTOCOL`). Upload the map on the box's LEDs page.
 Two boxes can share one look: each box's map covers its own part of the
 picture.
 
@@ -261,8 +263,13 @@ picture as the Source instead.
 
 The export also says what a box won't show:
 
-- the output's gamma and colour trims: the box sends the picture's own
-  values, so set gamma on the controller;
+- the output's gamma, brightness and gain: the box sends the picture's own
+  values. For both to match, set the output's gamma to 1.0 and correct on
+  the controller;
+- white on RGBW LEDs: by default KOVVBOJ takes the white out of R, G and B,
+  while a box adds white and leaves them. Whites come out brighter and draw
+  more current. Set the segment's white to **Min** at 100 % for both to
+  match;
 - a canvas that isn't 16:9: the box draws at 320×180;
 - an output that samples more than one picture, such as the master and a
   layer: a box shows one look across all of it.
