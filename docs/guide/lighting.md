@@ -224,7 +224,8 @@ a notification lists what the box won't show. For example:
 - `PHASE_INPUTS`, which run at rate 1 on the box;
 - modulation of the shader clock's **Speed**, **Sync**, **Division** or
   **Restart**: the box sets Speed once, when it loads the look;
-- modulation of colour inputs, and modulation of modulation.
+- modulation of modulation;
+- modulation of colour inputs, which does nothing in KOVVBOJ either.
 
 A free-running LFO on the box follows the clock, so two boxes stay in step.
 The beat comes from the DJ decks (Pro DJ Link) while they play, and

@@ -150,10 +150,19 @@ pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
     if layer.opacity < 1.0 {
         warnings.push(format!("its opacity ({:.0}%)", layer.opacity * 100.0));
     }
+    // Colour inputs: the engine never applies a component's modulation at
+    // this rev, in kovvboj or on a box; said so, as it looks like it should.
+    let colour = |name: &str| {
+        let colour =
+            |i: &&rustjay_isf::isf::Input| matches!(i.ty, rustjay_isf::isf::InputType::Color(_));
+        fx.isf.inputs.iter().filter(colour).any(|i| i.name == name)
+    };
     for name in &unmodulated {
-        warnings.push(format!(
-            "modulation on {name} (the box modulates number and point inputs)"
-        ));
+        warnings.push(if colour(name) {
+            format!("modulation on {name}, a colour input, which does nothing in kovvboj either")
+        } else {
+            format!("modulation on {name} (the box modulates number and point inputs)")
+        });
     }
     if !clock_modulated.is_empty() {
         clock_modulated.sort();
@@ -178,14 +187,6 @@ pub fn look(scene: &Scene, uuid: &str, base: &Path) -> Result<Look, String> {
     }
     if text.contains("PHASE_INPUTS") {
         warnings.push("PHASE_INPUTS rates (the box runs them at 1)".into());
-    }
-    let images = fx
-        .isf
-        .inputs
-        .iter()
-        .filter(|i| matches!(i.ty, rustjay_isf::isf::InputType::Image));
-    for i in images {
-        warnings.push(format!("image input {} (the box gives it none)", i.name));
     }
     if !fx.isf.imported.is_empty() || shader.with_extension("vs").exists() {
         warnings.push("files beside the shader (IMPORTED images, a .vs)".into());
@@ -472,7 +473,7 @@ void main() { gl_FragColor = tint * level * fract(TIME) * distance(isf_FragNormC
         for said in [
             "its 1 effect(s)",
             "its opacity (50%)",
-            "modulation on tint ",
+            "modulation on tint, a colour input, which does nothing in kovvboj either",
             "modulation of its modulation",
             "tempo-synced TIME",
             "modulation on its clock's Speed",
