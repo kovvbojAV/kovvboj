@@ -19,6 +19,25 @@ pub struct Map {
     pub protocol: &'static str,
     /// What kovvboj does with these LEDs that the box won't.
     pub warnings: Vec<String>,
+    /// Whether a box could render at `PIXELS_SIZE=160x90` and keep every LED
+    /// on a pixel of its own: see [`fits_small`].
+    pub small: bool,
+}
+
+/// How many different pixels of a `w`×`h` picture `leds` sample, as a box's
+/// `PointMap` picks them: the nearest, `round(u × (w − 1))`.
+fn pixels(leds: &[rustjay_ledmap::Led], [w, h]: [u32; 2]) -> usize {
+    let at = |c: f32, n: u32| (c.clamp(0.0, 1.0) * (n - 1) as f32).round() as u32;
+    let set: std::collections::HashSet<_> = leds.iter().map(|l| (at(l.u, w), at(l.v, h))).collect();
+    set.len()
+}
+
+/// Whether no two of `leds` that a box samples from different pixels at its
+/// 320×180 would share one at 160×90. Then 160×90, a quarter of the pixels
+/// to render, shows the same LEDs apart: a small or sparse rig's cheapest
+/// setting.
+pub fn fits_small(leds: &[rustjay_ledmap::Led]) -> bool {
+    pixels(leds, [160, 90]) == pixels(leds, [320, 180])
 }
 
 /// The box's limits on a map (CheremyPixelPusher's `ledmap_summary`).
@@ -390,7 +409,7 @@ pub fn ledmap(
             .push("it samples more than one picture; a box shows one look over all of it".into());
     }
 
-    let leds = points
+    let leds: Vec<rustjay_ledmap::Led> = points
         .into_iter()
         .enumerate()
         .map(|(i, p)| rustjay_ledmap::Led {
@@ -407,6 +426,16 @@ pub fn ledmap(
     let captured = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    // LEDs kovvboj samples from different pixels of its picture that a box,
+    // at 320×180, samples from one: they show one colour there.
+    let merged = pixels(&leds, stage.canvas_size).saturating_sub(pixels(&leds, [320, 180]));
+    if merged > 0 {
+        warnings.push(format!(
+            "{merged} LED(s) apart in kovvboj's picture share a pixel with another at a box's \
+             320×180, so show one colour there: spread the rig over more of the picture, or \
+             raise the box's PIXELS_SIZE"
+        ));
+    }
     let map = rustjay_ledmap::LedMap {
         version: rustjay_ledmap::LEDMAP_VERSION,
         space: rustjay_ledmap::Space::Canvas2d,
@@ -419,6 +448,7 @@ pub fn ledmap(
     };
     Ok(Map {
         name: box_name(&output.name, "lights"),
+        small: fits_small(&map.leds),
         map,
         pictures,
         protocol: if sacn { "sACN" } else { "Art-Net" },
@@ -776,6 +806,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 160×90 keeps LEDs apart that are apart at 320×180, or it doesn't fit.
+    #[test]
+    fn a_sparse_map_fits_the_small_picture() {
+        let led = |u: f32, v: f32| rustjay_ledmap::Led {
+            i: 0,
+            u,
+            v,
+            w: None,
+            universe: 1,
+            channel: 1,
+            order: "RGB".into(),
+            conf: 1.0,
+        };
+        let spread: Vec<_> = (0..18).map(|k| led((k as f32 + 0.5) / 18.0, 0.5)).collect();
+        assert!(fits_small(&spread));
+        // 300 along the width: 2 pixels apart at 320, 1 or none at 160.
+        let dense: Vec<_> = (0..300)
+            .map(|k| led((k as f32 + 0.5) / 300.0, 0.5))
+            .collect();
+        assert!(!fits_small(&dense));
+    }
+
     /// The LED surface's map, placed by its quad, lands where kovvboj's
     /// `PointMap` samples it through the placement.
     #[cfg(feature = "projection")]
@@ -955,6 +1007,14 @@ mod tests {
         assert_eq!(
             made.map.leds.len(),
             (0..n).filter(|k| !k.is_multiple_of(3)).count()
+        );
+        // Apart in kovvboj's 1920-wide picture, some share a pixel at 320×180.
+        assert!(
+            made.warnings
+                .iter()
+                .any(|w| w.contains("share a pixel with another at a box's 320×180")),
+            "{:?}",
+            made.warnings
         );
         assert!(
             made.warnings.iter().any(|w| w.starts_with(&format!(

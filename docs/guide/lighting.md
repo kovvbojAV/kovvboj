@@ -254,6 +254,11 @@ the box's LEDs page.
 Two boxes can share one look: each box's map covers its own part of the
 picture.
 
+When no two LEDs that are apart at 320×180 would share a pixel at 160×90,
+the export says so. A box can then render at `PIXELS_SIZE=160x90`, a
+quarter of the work, and show the same LEDs apart. That's worth doing for
+a heavy look on a small or sparse rig.
+
 Where each LED sits:
 
 - **Segments:** the centre of each cell of the grid.
@@ -282,6 +287,9 @@ The export also says what a box won't show:
 - white on RGBW LEDs that isn't KOVVBOJ's default: a box takes all of the
   white out of R, G and B (**MinSubtract** at 100 %), as KOVVBOJ does by
   default;
+- LEDs that sit on different pixels of KOVVBOJ's picture but share one
+  at the box's 320×180: they show one colour there. Spread the rig over
+  more of the picture, or raise the box's `PIXELS_SIZE`;
 - a canvas that isn't 16:9: the box draws at 320×180;
 - an output that samples more than one picture, such as the master and a
   layer: a box shows one look across all of it.
